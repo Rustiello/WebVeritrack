@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Expo & Web Build Output
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Debug & Logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+firebase-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# Deployment & Local Tooling
+.vercel/
+.firebase/
+.DS_Store
+*.pem
+*.key
+*service-account*.json
+google-services.json
+GoogleService-Info.plist

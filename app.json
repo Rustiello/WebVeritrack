@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "VeriTrack",
+    "slug": "veritrack",
+    "scheme": "veritrack",
+    "version": "1.0.0",
+    "platforms": [
+      "web"
+    ],
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-font"
+    ]
+  }
+}
