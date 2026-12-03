@@ -8,8 +8,6 @@ import {
   View,
 } from 'react-native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
-import * as ImagePicker from 'expo-image-picker';
-import jsQR from 'jsqr';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
@@ -213,49 +211,6 @@ const QRScannerScreen: React.FC = () => {
     }
 
     navigation.reset({ index: 0, routes: [{ name: 'AttendeeTabs' }] });
-  };
-
-  const handleUploadQrImage = async () => {
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 1,
-      });
-
-      if (result.canceled || !result.assets?.[0]?.uri) {
-        return;
-      }
-
-      const image = new window.Image();
-      image.crossOrigin = 'anonymous';
-      await new Promise<void>((resolve, reject) => {
-        image.onload = () => resolve();
-        image.onerror = () => reject(new Error('Could not load the selected QR image.'));
-        image.src = result.assets[0].uri;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = image.naturalWidth || image.width;
-      canvas.height = image.naturalHeight || image.height;
-      const context = canvas.getContext('2d');
-      if (!context) {
-        Alert.alert('Scan failed', 'Canvas decoding is unavailable in this browser.');
-        return;
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
-      const decoded = jsQR(imageData.data, imageData.width, imageData.height);
-
-      if (!decoded?.data) {
-        Alert.alert('No QR found', 'We could not detect a QR code in that image.');
-        return;
-      }
-
-      await handleBarCodeScanned({ data: decoded.data } as BarcodeScanningResult);
-    } catch (error) {
-      console.error('QR image scan failed:', error);
-      Alert.alert('Scan failed', 'Could not read the QR code from that image.');
-    }
   };
 
   const persistAttendance = async (
@@ -494,9 +449,6 @@ const QRScannerScreen: React.FC = () => {
         <TouchableOpacity style={styles.closeButton} onPress={() => void ensureScannerPermissions()}>
           <Text style={styles.closeButtonText}>Allow / Retry Access</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.secondaryButton} onPress={() => void handleUploadQrImage()}>
-          <Text style={styles.secondaryButtonText}>Upload QR Image Instead</Text>
-        </TouchableOpacity>
         <Text style={styles.permissionText}>
           If your browser blocked camera or location access, enable them in your browser&apos;s site settings next to the address bar, then click Retry.
         </Text>
@@ -519,9 +471,6 @@ const QRScannerScreen: React.FC = () => {
         <View style={styles.topBar}>
           <TouchableOpacity style={styles.iconButton} onPress={closeScanner}>
             <MaterialCommunityIcons name="arrow-left" size={22} color="#fff" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconButton} onPress={() => void handleUploadQrImage()} accessibilityLabel="Upload QR image">
-            <MaterialCommunityIcons name="image-outline" size={22} color="#fff" />
           </TouchableOpacity>
         </View>
 
