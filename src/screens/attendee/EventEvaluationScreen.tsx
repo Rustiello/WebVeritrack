@@ -374,7 +374,13 @@ const EventEvaluationScreen: React.FC<Props> = ({ route, navigation }) => {
           </Text>
           <CustomButton
             title="Open QR Scanner"
-            onPress={() => navigation.navigate('QRScanner', { eventId, scanPurpose: 'speakerEvaluation' })}
+            onPress={() =>
+              navigation.navigate('QRScanner', {
+                eventId,
+                scanPurpose: 'speakerEvaluation',
+                evaluationTargetId: targetType === 'evaluation' ? targetId : undefined,
+              })
+            }
           />
         </Card>
       </ScrollView>

@@ -329,7 +329,11 @@ const QRScannerScreen: React.FC = () => {
         }
 
         if (latestEvent.status !== 'live') {
-          throw new Error('This event must be live before attendance can be scanned.');
+          throw new Error(
+            isEvaluationScan
+              ? 'This event must be live before this evaluation QR can be scanned.'
+              : 'This event must be live before attendance can be scanned.'
+          );
         }
 
         if (isEvaluationScan && !scannedEvaluation) {
@@ -355,6 +359,16 @@ const QRScannerScreen: React.FC = () => {
           }
         }
 
+        if (
+          !latestEvent.location
+          || !Number.isFinite(latestEvent.location.latitude)
+          || !Number.isFinite(latestEvent.location.longitude)
+          || !Number.isFinite(latestEvent.allowedRadius)
+          || latestEvent.allowedRadius <= 0
+        ) {
+          throw new Error('This event does not have a valid venue location configured for QR verification.');
+        }
+
         const location = await getUserPositionWithTimeout();
         const distance = haversineDistance(
           { latitude: location.coords.latitude, longitude: location.coords.longitude },
@@ -362,7 +376,7 @@ const QRScannerScreen: React.FC = () => {
         );
 
         if (distance > latestEvent.allowedRadius) {
-          if (latestEvent.remoteAttendanceForm?.enabled) {
+          if (!isEvaluationScan && latestEvent.remoteAttendanceForm?.enabled) {
             navigation.navigate('RemoteAttendance', {
               eventId,
               qrValue: data,
@@ -370,7 +384,13 @@ const QRScannerScreen: React.FC = () => {
             return true;
           }
 
-          throw new Error('You are not at the correct location for this scan.');
+          const roundedDistance = Math.round(distance);
+          const roundedRadius = Math.round(latestEvent.allowedRadius);
+          throw new Error(
+            isEvaluationScan
+              ? `You must be within ${roundedRadius}m of ${latestEvent.venueName} to scan this evaluation QR (currently ~${roundedDistance}m away).`
+              : `You are not at the correct location for this scan (~${roundedDistance}m away; allowed radius is ${roundedRadius}m).`
+          );
         }
 
         if (scannedEvaluation) {

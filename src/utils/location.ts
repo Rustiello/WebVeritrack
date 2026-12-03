@@ -5,7 +5,10 @@ type CurrentPositionOptions = Parameters<typeof Location.getCurrentPositionAsync
 export const LOCATION_TIMEOUT_ERROR = 'LOCATION_TIMEOUT';
 export const LOCATION_SERVICES_DISABLED_ERROR = 'LOCATION_SERVICES_DISABLED';
 
-const getBrowserGeolocation = (timeoutMs: number): Promise<Location.LocationObject> =>
+const requestBrowserPosition = (
+  enableHighAccuracy: boolean,
+  timeoutMs: number
+): Promise<Location.LocationObject> =>
   new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       reject(new Error(LOCATION_SERVICES_DISABLED_ERROR));
@@ -39,16 +42,34 @@ const getBrowserGeolocation = (timeoutMs: number): Promise<Location.LocationObje
         reject(new Error(error.message || 'Location permission denied.'));
       },
       {
-        enableHighAccuracy: false,
+        enableHighAccuracy,
         timeout: timeoutMs,
-        maximumAge: 30_000,
+        maximumAge: 0,
       }
     );
   });
 
+const getBrowserGeolocation = async (timeoutMs: number): Promise<Location.LocationObject> => {
+  const highAccuracyTimeoutMs = Math.min(timeoutMs, 8_000);
+  try {
+    return await requestBrowserPosition(true, highAccuracyTimeoutMs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    const isPermissionError = message !== LOCATION_TIMEOUT_ERROR && message !== LOCATION_SERVICES_DISABLED_ERROR;
+    if (isPermissionError) {
+      throw error;
+    }
+
+    // Laptops without GPS hardware can time out on high-accuracy probes; fall back
+    // to a fresh standard-accuracy reading (still maximumAge: 0 so we never use stale cache).
+    const fallbackTimeoutMs = Math.max(5_000, timeoutMs - highAccuracyTimeoutMs);
+    return await requestBrowserPosition(false, fallbackTimeoutMs);
+  }
+};
+
 export const getCurrentPositionWithFallback = async (
   options: CurrentPositionOptions = {
-    accuracy: Location.Accuracy.Balanced,
+    accuracy: Location.Accuracy.High,
   },
   timeoutMs = 12_000
 ): Promise<Location.LocationObject> => {
@@ -56,7 +77,9 @@ export const getCurrentPositionWithFallback = async (
     try {
       return await getBrowserGeolocation(timeoutMs);
     } catch (error) {
-      if (typeof Location.getCurrentPositionAsync !== 'function') {
+      const message = error instanceof Error ? error.message : '';
+      const isPermissionError = message !== LOCATION_TIMEOUT_ERROR && message !== LOCATION_SERVICES_DISABLED_ERROR;
+      if (isPermissionError || typeof Location.getCurrentPositionAsync !== 'function') {
         throw error;
       }
     }
