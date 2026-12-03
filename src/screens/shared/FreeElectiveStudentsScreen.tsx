@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
 
@@ -39,7 +39,6 @@ const FreeElectiveStudentsScreen: React.FC = () => {
   const toastOpacity = React.useRef(new Animated.Value(0)).current;
   const toastTranslateY = React.useRef(new Animated.Value(-18)).current;
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const swipeTutorialTranslation = React.useRef(new Animated.Value(0)).current;
 
   const showToast = (title: string, message: string, variant: 'success' | 'error') => {
     if (toastTimerRef.current) {
@@ -149,8 +148,11 @@ const FreeElectiveStudentsScreen: React.FC = () => {
     searchInput: {
       ...typography.body,
       flex: 1,
+      minWidth: 0,
+      fontSize: 16,
       color: colors.text,
       paddingVertical: 0,
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
     },
     filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     filterChip: {
@@ -215,16 +217,6 @@ const FreeElectiveStudentsScreen: React.FC = () => {
     swipeApproveAction: { flex: 1, justifyContent: 'center', alignItems: 'flex-start', backgroundColor: colors.success, paddingLeft: spacing.lg, borderRadius: radius.lg },
     swipeDeleteAction: { flex: 1, justifyContent: 'center', alignItems: 'flex-end', backgroundColor: colors.error, paddingRight: spacing.lg, borderRadius: radius.lg },
     swipeActionText: { ...typography.label, color: '#fff' },
-    swipeTutorial: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.md, gap: spacing.sm },
-    swipeTutorialHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    swipeTutorialIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
-    swipeTutorialTitle: { ...typography.label, color: colors.text, flex: 1 },
-    swipeTutorialCopy: { ...typography.caption, color: colors.textMuted },
-    swipeTutorialPreview: { height: 48, overflow: 'hidden', borderRadius: radius.md, backgroundColor: colors.surfaceMuted, justifyContent: 'center' },
-    swipeTutorialApprove: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.md, backgroundColor: colors.success },
-    swipeTutorialDelete: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '50%', flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.xs, paddingRight: spacing.md, backgroundColor: colors.error },
-    swipeTutorialCard: { position: 'absolute', left: 0, right: 0, paddingHorizontal: spacing.md, justifyContent: 'center', top: 0, bottom: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
-    swipeTutorialCardText: { ...typography.bodyStrong, color: colors.text },
     emptyCard: { gap: spacing.sm },
     emptyTitle: { ...typography.bodyStrong },
     emptyCopy: { ...typography.body, color: colors.textMuted },
@@ -329,26 +321,6 @@ const FreeElectiveStudentsScreen: React.FC = () => {
       return matchesFilter && matchesQuery;
     });
   }, [filter, searchQuery, students]);
-
-  useEffect(() => {
-    if (filteredStudents.length === 0) {
-      swipeTutorialTranslation.stopAnimation();
-      swipeTutorialTranslation.setValue(0);
-      return undefined;
-    }
-
-    const animation = Animated.loop(Animated.sequence([
-      Animated.delay(700),
-      Animated.timing(swipeTutorialTranslation, { toValue: 84, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.delay(1200),
-      Animated.timing(swipeTutorialTranslation, { toValue: -84, duration: 700, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
-      Animated.delay(1200),
-      Animated.timing(swipeTutorialTranslation, { toValue: 0, duration: 550, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.delay(700),
-    ]));
-    animation.start();
-    return () => animation.stop();
-  }, [filteredStudents.length, swipeTutorialTranslation]);
 
   const handleReview = async (student: VeriTrackUser, status: 'approved' | 'rejected') => {
     try {
@@ -513,20 +485,6 @@ const FreeElectiveStudentsScreen: React.FC = () => {
           ) : null}
 
           <View style={styles.list}>
-            {filteredStudents.length > 0 ? (
-              <View style={styles.swipeTutorial} accessible accessibilityLabel="Tutorial: swipe a student right to approve or left to delete their COM submission">
-                <View style={styles.swipeTutorialHeader}>
-                  <View style={styles.swipeTutorialIcon}><MaterialCommunityIcons name="gesture-swipe-horizontal" size={20} color={colors.primary} /></View>
-                  <Text style={styles.swipeTutorialTitle}>Review faster with a swipe</Text>
-                </View>
-                <Text style={styles.swipeTutorialCopy}>Swipe right to approve. Swipe left to delete a COM submission and let the student upload a new copy.</Text>
-                <View style={styles.swipeTutorialPreview} pointerEvents="none">
-                  <View style={styles.swipeTutorialApprove}><MaterialCommunityIcons name="check" size={18} color="#fff" /><Text style={styles.swipeActionText}>Approve</Text></View>
-                  <View style={styles.swipeTutorialDelete}><Text style={styles.swipeActionText}>Delete</Text><MaterialCommunityIcons name="trash-can-outline" size={18} color="#fff" /></View>
-                  <Animated.View style={[styles.swipeTutorialCard, { transform: [{ translateX: swipeTutorialTranslation }] }]}><Text style={styles.swipeTutorialCardText}>Example COM submission</Text></Animated.View>
-                </View>
-              </View>
-            ) : null}
             {filteredStudents.length === 0 ? (
               <Card style={styles.emptyCard}>
                 <Text style={styles.emptyTitle}>No students found</Text>

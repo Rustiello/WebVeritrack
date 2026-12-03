@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { format } from 'date-fns';
@@ -30,6 +30,23 @@ const ScanHubScreen: React.FC = () => {
       paddingTop: spacing['3xl'],
       paddingBottom: spacing['2xl'],
     },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    headerCopy: { flex: 1 },
+    refreshButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: 'rgba(255,255,255,0.16)',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    refreshButtonText: { ...typography.label, color: '#fff' },
     eyebrow: {
       ...typography.caption,
       color: 'rgba(255,255,255,0.78)',
@@ -108,10 +125,28 @@ const ScanHubScreen: React.FC = () => {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <Text style={styles.eyebrow}>Quick Check-In</Text>
-        <Text style={styles.title}>Scan event QR code</Text>
-        <Text style={styles.subtitle}>Choose a live event below or launch the scanner for the current session.</Text>
-        <Text style={styles.subtitle}>Camera and location access will be requested before scanning starts.</Text>
+        <View style={styles.headerRow}>
+          <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>Quick Check-In</Text>
+            <Text style={styles.title}>Scan event QR code</Text>
+            <Text style={styles.subtitle}>Choose a live event below or launch the scanner for the current session.</Text>
+            <Text style={styles.subtitle}>Camera and location access will be requested before scanning starts.</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.refreshButton}
+            onPress={() => void onRefresh()}
+            disabled={refreshing}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh live events"
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialCommunityIcons name="refresh" size={18} color="#fff" />
+            )}
+            <Text style={styles.refreshButtonText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.bodyContent}>

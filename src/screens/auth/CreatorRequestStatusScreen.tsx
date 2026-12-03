@@ -251,7 +251,7 @@ const CreatorRequestStatusScreen: React.FC<Props> = ({ navigation }) => {
     ? 'Your request has been approved. Opening your admin workspace…'
     : request?.requestStatus === 'rejected'
       ? 'Your request was reviewed but not approved at this time. You can submit a new request from this device if your details change.'
-      : 'This is your waiting area while the admin reviews your request. Pull down at any time to check for an updated decision.';
+      : 'This is your waiting area while the admin reviews your request. Use Refresh Status at any time to check for an updated decision.';
 
   if (loading) {
     return (
@@ -326,6 +326,13 @@ const CreatorRequestStatusScreen: React.FC<Props> = ({ navigation }) => {
           <Text style={styles.detailValue}>{requestCode}</Text>
         </View>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        <CustomButton
+          title={refreshing ? 'Checking status...' : 'Refresh Status'}
+          variant="secondary"
+          onPress={() => void handleRefresh()}
+          loading={refreshing}
+          style={{ marginTop: spacing.md }}
+        />
       </Card>
 
       {request ? (

@@ -87,8 +87,11 @@ const AdminScreen: React.FC = () => {
     searchInput: {
       ...typography.body,
       flex: 1,
+      minWidth: 0,
+      fontSize: 16,
       color: colors.text,
       paddingVertical: 0,
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
     },
     filterRow: {
       flexDirection: 'row',

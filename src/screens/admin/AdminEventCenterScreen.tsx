@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -78,7 +78,6 @@ const AdminEventCenterScreen: React.FC = () => {
   const navigation = useNavigation<NavProp>();
   const scrollViewRef = useRef<ScrollView | null>(null);
   const scrollOffsetRef = useRef(0);
-  const deleteTutorialTranslation = useRef(new Animated.Value(0)).current;
   const [events, setEvents] = useState<Event[]>([]);
   const [signupPolicy, setSignupPolicy] = useState<SignupPolicyConfig>(DEFAULT_SIGNUP_POLICY);
   const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
@@ -149,51 +148,6 @@ const AdminEventCenterScreen: React.FC = () => {
     searchButtonText: { ...typography.label, color: '#fff' },
     searchButtonTextSecondary: { color: colors.text },
     swipeHint: { ...typography.caption, color: colors.textMuted },
-    deleteTutorial: {
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.surfaceMuted,
-      padding: spacing.md,
-      gap: spacing.sm,
-      overflow: 'hidden',
-    },
-    deleteTutorialHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    deleteTutorialIcon: {
-      width: 32,
-      height: 32,
-      borderRadius: radius.pill,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.primarySoft,
-    },
-    deleteTutorialTitle: { ...typography.label, color: colors.text, flex: 1 },
-    deleteTutorialCopy: { ...typography.caption, color: colors.textMuted },
-    deleteTutorialPreview: {
-      height: 54,
-      borderRadius: radius.md,
-      overflow: 'hidden',
-      backgroundColor: colors.error,
-      justifyContent: 'center',
-    },
-    deleteTutorialAction: {
-      position: 'absolute',
-      right: spacing.md,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.xs,
-    },
-    deleteTutorialActionText: { ...typography.label, color: '#fff' },
-    deleteTutorialEvent: {
-      height: 54,
-      borderRadius: radius.md,
-      justifyContent: 'center',
-      paddingHorizontal: spacing.md,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    deleteTutorialEventText: { ...typography.bodyStrong, color: colors.text },
     filterChip: {
       borderRadius: radius.pill,
       borderWidth: 1,
@@ -384,37 +338,6 @@ const AdminEventCenterScreen: React.FC = () => {
     [appliedSearch, selectedDepartment, selectedStatus, sortedEvents, signupPolicy.departmentProgramOptions]
   );
 
-  useEffect(() => {
-    if (filteredEvents.length === 0) {
-      deleteTutorialTranslation.stopAnimation();
-      deleteTutorialTranslation.setValue(0);
-      return;
-    }
-
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.delay(700),
-        Animated.timing(deleteTutorialTranslation, {
-          toValue: -92,
-          duration: 750,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.delay(1500),
-        Animated.timing(deleteTutorialTranslation, {
-          toValue: 0,
-          duration: 550,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.delay(1000),
-      ])
-    );
-
-    animation.start();
-    return () => animation.stop();
-  }, [deleteTutorialTranslation, filteredEvents.length]);
-
   const audienceLabel = (event: Event) => {
     const departments = getEventDepartments(event, signupPolicy.departmentProgramOptions);
     const audienceTags = getEventAudienceTags(event);
@@ -455,13 +378,6 @@ const AdminEventCenterScreen: React.FC = () => {
         setDeletingEventId(null);
       }
     };
-
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Delete event\n\nDelete "${event.title}"? This cannot be undone.`)) {
-        void removeEvent();
-      }
-      return;
-    }
 
     Alert.alert('Delete event', `Delete "${event.title}"? This cannot be undone.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -607,29 +523,6 @@ const AdminEventCenterScreen: React.FC = () => {
           </Card>
         ) : (
           <>
-            <View
-              style={styles.deleteTutorial}
-              accessible
-              accessibilityLabel="Tutorial: swipe an event to the left to reveal the delete action"
-            >
-              <View style={styles.deleteTutorialHeader}>
-                <View style={styles.deleteTutorialIcon}>
-                  <MaterialCommunityIcons name="gesture-swipe-left" size={20} color={colors.primary} />
-                </View>
-                <Text style={styles.deleteTutorialTitle}>Need to remove an event?</Text>
-              </View>
-              <Text style={styles.deleteTutorialCopy}>Swipe an event left to reveal Delete, then confirm the deletion.</Text>
-              <View style={styles.deleteTutorialPreview} pointerEvents="none">
-                <View style={styles.deleteTutorialAction}>
-                  <MaterialCommunityIcons name="trash-can-outline" size={18} color="#fff" />
-                  <Text style={styles.deleteTutorialActionText}>Delete</Text>
-                </View>
-                <Animated.View style={[styles.deleteTutorialEvent, { transform: [{ translateX: deleteTutorialTranslation }] }]}>
-                  <Text style={styles.deleteTutorialEventText}>Example event</Text>
-                </Animated.View>
-              </View>
-            </View>
-
             {filteredEvents.map((event) => (
               <View key={event.id}>
                 <Card style={styles.eventCard}>

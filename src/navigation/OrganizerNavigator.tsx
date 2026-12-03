@@ -19,6 +19,7 @@ import ProfileSettingsScreen from '../screens/organizer/ProfileSettingsScreen';
 import ProfileAccountDetailsScreen from '../screens/organizer/ProfileAccountDetailsScreen';
 import ProfileAboutScreen from '../screens/organizer/ProfileAboutScreen';
 import ContactSupportScreen from '../screens/shared/ContactSupportScreen';
+import ResponsiveTabBar from '../components/ResponsiveTabBar';
 import { useAppTheme } from '../context/ThemeContext';
 import { useResponsiveLayout } from '../utils/responsive';
 
@@ -31,6 +32,7 @@ const OrganizerTabs: React.FC = () => {
 
   return (
     <Tab.Navigator
+      tabBar={(tabBarProps) => <ResponsiveTabBar {...tabBarProps} />}
       screenOptions={{
         headerShown: false,
         lazy: true,

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -47,7 +47,14 @@ const CertificateEditorTabScreen: React.FC = () => {
     title: { ...typography.title, color: colors.text },
     subtitle: { ...typography.body, color: colors.textMuted },
     searchWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.md, marginTop: spacing.sm },
-    searchInput: { flex: 1, minHeight: 48, color: colors.text },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 48,
+      fontSize: 16,
+      color: colors.text,
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
+    },
     filterRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
     filterButton: {
       flex: 1,
@@ -117,6 +124,11 @@ const CertificateEditorTabScreen: React.FC = () => {
         <View style={styles.searchWrap}>
           <MaterialCommunityIcons name="magnify" size={20} color={colors.textMuted} />
           <TextInput style={styles.searchInput} value={search} onChangeText={setSearch} placeholder="Search events" placeholderTextColor={colors.textSoft} />
+          {search.trim() ? (
+            <TouchableOpacity onPress={() => setSearch('')} accessibilityLabel="Clear search" hitSlop={8}>
+              <MaterialCommunityIcons name="close-circle-outline" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
         <View style={styles.filterRow}>
           {statusFilters.map((filter) => {

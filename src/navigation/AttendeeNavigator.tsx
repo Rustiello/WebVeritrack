@@ -17,6 +17,7 @@ import QRScannerScreen from '../screens/attendee/QRScannerScreen';
 import EventEvaluationScreen from '../screens/attendee/EventEvaluationScreen';
 import RemoteAttendanceScreen from '../screens/attendee/RemoteAttendanceScreen';
 import RemoteSubmissionsScreen from '../screens/attendee/RemoteSubmissionsScreen';
+import ResponsiveTabBar from '../components/ResponsiveTabBar';
 import { useAppTheme } from '../context/ThemeContext';
 import { useResponsiveLayout } from '../utils/responsive';
 
@@ -29,6 +30,7 @@ const AttendeeTabs: React.FC = () => {
 
   return (
     <Tab.Navigator
+      tabBar={(tabBarProps) => <ResponsiveTabBar {...tabBarProps} />}
       screenOptions={{
         headerShown: false,
         lazy: true,

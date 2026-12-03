@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
 import Card from '../../components/Card';
@@ -29,6 +29,23 @@ const CertificateVaultScreen: React.FC = () => {
       paddingTop: spacing['3xl'],
       paddingBottom: spacing.xl,
     },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    headerCopy: { flex: 1 },
+    refreshButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: 'rgba(255,255,255,0.16)',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    refreshButtonText: { ...typography.label, color: '#fff' },
     eyebrow: {
       ...typography.caption,
       color: 'rgba(255,255,255,0.78)',
@@ -133,9 +150,27 @@ const CertificateVaultScreen: React.FC = () => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.eyebrow}>Certificate Vault</Text>
-        <Text style={styles.title}>Your verified credentials</Text>
-        <Text style={styles.subtitle}>Open, download, and manage the certificates issued from your completed events.</Text>
+        <View style={styles.headerRow}>
+          <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>Certificate Vault</Text>
+            <Text style={styles.title}>Your verified credentials</Text>
+            <Text style={styles.subtitle}>Open, download, and manage the certificates issued from your completed events.</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.refreshButton}
+            onPress={() => void handleRefresh()}
+            disabled={refreshing}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh certificates"
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialCommunityIcons name="refresh" size={18} color="#fff" />
+            )}
+            <Text style={styles.refreshButtonText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -174,14 +209,14 @@ const CertificateVaultScreen: React.FC = () => {
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Text style={styles.emptyTitle}>No certificates yet</Text>
-            <Text style={styles.emptyCopy}>Once an organizer issues a certificate, swipe up or pull down here to refresh and load it.</Text>
+            <Text style={styles.emptyCopy}>Once an organizer issues a certificate, tap Refresh to load it.</Text>
           </View>
         }
         ListFooterComponent={
           certificates.length > 0 ? (
             <View style={styles.footer}>
               <Text style={styles.footerText}>
-                Swipe up to the bottom of the vault to reload your certificates.
+                Use Refresh above anytime to check for newly issued certificates.
               </Text>
             </View>
           ) : null

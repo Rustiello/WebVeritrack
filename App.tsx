@@ -25,9 +25,10 @@ const AppContent = () => {
         const styleEl = document.createElement('style');
         styleEl.id = styleId;
         styleEl.textContent = `
-          *, *::before, *::after { box-sizing: border-box; }
+          *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
           input::-ms-reveal, input::-ms-clear { display: none; }
           input:focus, textarea:focus { outline: none; }
+          [role="button"] { touch-action: manipulation; }
         `;
         document.head.appendChild(styleEl);
       }

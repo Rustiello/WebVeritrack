@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -76,7 +76,14 @@ const OrganizerEventsScreen: React.FC = () => {
       paddingHorizontal: spacing.md,
       gap: spacing.sm,
     },
-    searchInput: { flex: 1, minHeight: 48, color: colors.text },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 48,
+      fontSize: 16,
+      color: colors.text,
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
+    },
     tabRow: { flexDirection: 'row', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
     tabButton: {
       flex: 1,
@@ -201,6 +208,11 @@ const OrganizerEventsScreen: React.FC = () => {
             value={search}
             onChangeText={setSearch}
           />
+          {search.trim() ? (
+            <TouchableOpacity onPress={() => setSearch('')} accessibilityLabel="Clear search" hitSlop={8}>
+              <MaterialCommunityIcons name="close-circle-outline" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 

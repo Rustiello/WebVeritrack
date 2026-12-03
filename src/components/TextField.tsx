@@ -56,7 +56,7 @@ const TextField: React.FC<Props> = ({
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.md,
       color: colors.text,
-      fontSize: 15,
+      fontSize: 16,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
     },
     inputMultiline: {

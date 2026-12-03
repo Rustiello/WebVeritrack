@@ -1104,16 +1104,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                 <Text style={styles.warningText}>
                   {pendingRemoteAttendance.length} attendee{pendingRemoteAttendance.length === 1 ? '' : 's'} submitted attendance outside the event radius and need organizer review.
                 </Text>
-                {canFullyManageEvent ? (
-                  <Card style={styles.instructionCard}>
-                    <View style={styles.instructionRow}>
-                      <MaterialCommunityIcons name="gesture-swipe-horizontal" size={20} color={colors.primary} />
-                      <Text style={styles.emptyTitle}>Review by swiping</Text>
-                    </View>
-                    <Text style={styles.emptyCopy}>Swipe right to approve the attendee.</Text>
-                    <Text style={styles.emptyCopy}>Swipe left to reject the attendee.</Text>
-                  </Card>
-                ) : (
+                {!canFullyManageEvent ? (
                   <Card style={styles.instructionCard}>
                     <View style={styles.instructionRow}>
                       <MaterialCommunityIcons name="eye-outline" size={20} color={colors.primary} />
@@ -1121,7 +1112,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                     </View>
                     <Text style={styles.emptyCopy}>Only the event creator or an admin can approve or reject remote attendance for this event.</Text>
                   </Card>
-                )}
+                ) : null}
                 <View style={styles.reviewQueue}>
                   {pendingRemoteAttendance.map((item) => (
                       <Card key={item.id} style={styles.personCard}>

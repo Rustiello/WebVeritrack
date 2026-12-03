@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { useAppTheme } from '../context/ThemeContext';
 import {
@@ -14,12 +14,8 @@ const WebAlertHost: React.FC = () => {
 
   useEffect(() => subscribeToWebAlert(setCurrentAlert), []);
 
-  if (!currentAlert) {
-    return null;
-  }
-
   const handleBackdropDismiss = () => {
-    if (currentAlert.options?.cancelable === false) {
+    if (!currentAlert || currentAlert.options?.cancelable === false) {
       return;
     }
 
@@ -29,6 +25,25 @@ const WebAlertHost: React.FC = () => {
       currentAlert.options.onDismiss();
     }
   };
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !currentAlert) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        handleBackdropDismiss();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [currentAlert]);
+
+  if (!currentAlert) {
+    return null;
+  }
 
   return (
     <Modal
@@ -129,6 +144,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     minWidth: 84,
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
   },
 });
 

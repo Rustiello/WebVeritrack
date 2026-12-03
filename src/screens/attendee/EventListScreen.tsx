@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
@@ -50,6 +50,24 @@ const EventListScreen: React.FC = () => {
       paddingTop: spacing['3xl'],
       paddingBottom: spacing.xl,
     },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginBottom: spacing.lg,
+    },
+    headerCopy: { flex: 1 },
+    refreshButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: 'rgba(255,255,255,0.16)',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    refreshButtonText: { ...typography.label, color: '#fff' },
     eyebrow: {
       ...typography.caption,
       color: 'rgba(255,255,255,0.78)',
@@ -58,7 +76,7 @@ const EventListScreen: React.FC = () => {
       marginBottom: spacing.sm,
     },
     title: { ...typography.title, color: '#fff', marginBottom: spacing.sm },
-    subtitle: { ...typography.body, color: 'rgba(255,255,255,0.84)', marginBottom: spacing.lg },
+    subtitle: { ...typography.body, color: 'rgba(255,255,255,0.84)' },
     searchWrap: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -71,6 +89,7 @@ const EventListScreen: React.FC = () => {
       flex: 1,
       minWidth: 0,
       minHeight: 48,
+      fontSize: 16,
       color: colors.text,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
     },
@@ -277,9 +296,27 @@ const EventListScreen: React.FC = () => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.eyebrow}>Attendee Events</Text>
-        <Text style={styles.title}>Your event timeline</Text>
-        <Text style={styles.subtitle}>Track live sessions, upcoming schedules, and completed events in one place.</Text>
+        <View style={styles.headerRow}>
+          <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>Attendee Events</Text>
+            <Text style={styles.title}>Your event timeline</Text>
+            <Text style={styles.subtitle}>Track live sessions, upcoming schedules, and completed events in one place.</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.refreshButton}
+            onPress={() => void onRefresh()}
+            disabled={refreshing}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh events"
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialCommunityIcons name="refresh" size={18} color="#fff" />
+            )}
+            <Text style={styles.refreshButtonText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={styles.searchWrap}>
           <MaterialCommunityIcons name="magnify" size={18} color={colors.textMuted} />
@@ -290,6 +327,11 @@ const EventListScreen: React.FC = () => {
             value={search}
             onChangeText={setSearch}
           />
+          {search.trim() ? (
+            <TouchableOpacity onPress={() => setSearch('')} accessibilityRole="button" accessibilityLabel="Clear event search">
+              <MaterialCommunityIcons name="close-circle-outline" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
