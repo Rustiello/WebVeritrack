@@ -39,7 +39,11 @@ import {
   isAttendanceEligibleForCertificate,
 } from '../../services/certificateService';
 import { formatEventAudienceLabel } from '../../services/eventAudienceService';
-import { getEventEvaluationSubmissions, parseLikertScore } from '../../services/eventEvaluationService';
+import {
+  buildEvaluationStatisticsCsv,
+  buildEvaluationStatisticsReport,
+  getEventEvaluationSubmissions,
+} from '../../services/eventEvaluationService';
 import { getEventResponses, subscribeToEventResponses } from '../../services/eventResponseService';
 import { getEvent } from '../../services/eventService';
 
@@ -60,6 +64,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
   const [expandedEvaluationAnswerKey, setExpandedEvaluationAnswerKey] = useState<string | null>(null);
   const [attendeeProfiles, setAttendeeProfiles] = useState<Record<string, VeriTrackUser>>({});
   const [sendingAttendanceCsv, setSendingAttendanceCsv] = useState(false);
+  const [sendingEvaluationStatsCsv, setSendingEvaluationStatsCsv] = useState(false);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('attendance');
@@ -646,37 +651,19 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
       }),
     [evaluationSubmissions]
   );
-  const likertRatingSummaries = useMemo(() => {
-    const groups = new Map<
-      string,
-      { targetName: string; question: string; total: number; count: number }
-    >();
-
-    evaluationSubmissions.forEach((submission) => {
-      submission.responses.forEach((response) => {
-        const score = parseLikertScore(response.answer || '');
-        if (score === null) {
-          return;
-        }
-
-        const key = `${submission.targetId}__${response.question}`;
-        const existing = groups.get(key) ?? {
-          targetName: submission.targetName || 'Evaluation',
-          question: response.question,
-          total: 0,
-          count: 0,
-        };
-        existing.total += score;
-        existing.count += 1;
-        groups.set(key, existing);
-      });
-    });
-
-    return Array.from(groups.values()).map((item) => ({
-      ...item,
-      average: (item.total / item.count).toFixed(2),
-    }));
-  }, [evaluationSubmissions]);
+  const uniqueCountedAttendeeCount = useMemo(
+    () => new Set(countedAttendance.map((item) => item.userId).filter(Boolean)).size,
+    [countedAttendance]
+  );
+  const evaluationStatsReport = useMemo(
+    () =>
+      buildEvaluationStatisticsReport({
+        event,
+        evaluationSubmissions,
+        uniqueAttendeeCount: uniqueCountedAttendeeCount,
+      }),
+    [evaluationSubmissions, event, uniqueCountedAttendeeCount]
+  );
   const excuseForms = useMemo(
     () =>
       eventResponses
@@ -958,6 +945,80 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
           ? error.message
           : 'Could not send the evaluation CSV copy right now.'
       );
+    }
+  };
+
+  const handleExportEvaluationStatistics = () => {
+    if (!event) {
+      Alert.alert('Event unavailable', 'The event details could not be loaded.');
+      return;
+    }
+
+    if (!evaluationSubmissions.length) {
+      Alert.alert('Nothing to export', 'There are no evaluation submissions to summarize yet.');
+      return;
+    }
+
+    try {
+      const { fileName, csv } = buildEvaluationStatisticsCsv({
+        event,
+        evaluationSubmissions,
+        uniqueAttendeeCount: uniqueCountedAttendeeCount,
+      });
+      downloadTextFile(fileName, csv, 'text/csv;charset=utf-8');
+    } catch (error) {
+      console.error(error);
+      Alert.alert('Export failed', 'We could not export the evaluation statistics report right now.');
+    }
+  };
+
+  const handleSendEvaluationStatisticsToProfessor = async () => {
+    if (!event) {
+      Alert.alert('Event unavailable', 'The event details could not be loaded.');
+      return;
+    }
+
+    if (!evaluationSubmissions.length) {
+      Alert.alert('Nothing to export', 'There are no evaluation submissions to summarize yet.');
+      return;
+    }
+
+    const targetEmail = event.professorEmail || attendeeProfiles[event.organizerId]?.email || '';
+    const targetName = event.professorName || attendeeProfiles[event.organizerId]?.displayName || event.organizerName;
+
+    try {
+      setSendingEvaluationStatsCsv(true);
+      const { fileName, csv, summaryLines } = buildEvaluationStatisticsCsv({
+        event,
+        evaluationSubmissions,
+        uniqueAttendeeCount: uniqueCountedAttendeeCount,
+      });
+      const result = await sendCsvCopyToProfessor({
+        fileName,
+        csvContent: csv,
+        professorEmail: targetEmail,
+        professorName: targetName,
+        eventTitle: event.title,
+        reportTitle: 'Evaluation Statistical Report',
+        summaryLines,
+      });
+
+      Alert.alert(
+        result.deliveryMethod === 'cloud-function' ? 'Statistics report emailed' : 'Statistics CSV downloaded for email',
+        result.deliveryMethod === 'cloud-function'
+          ? `Exported ${fileName} and emailed the evaluation statistical report to ${result.recipientEmail}.`
+          : `Downloaded ${fileName} and opened your email app addressed to ${result.recipientEmail}. Attach the downloaded CSV file and press Send.`
+      );
+    } catch (error) {
+      console.error(error);
+      Alert.alert(
+        'Unable to send statistics report',
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Could not send the evaluation statistics report right now.'
+      );
+    } finally {
+      setSendingEvaluationStatsCsv(false);
     }
   };
 
@@ -1436,15 +1497,36 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
           <View style={styles.section}>
             <SectionHeader title="Evaluation Answers" actionLabel="Export CSV" onPressAction={() => void handleExportEvaluationResponses()} />
             {evaluationSubmissions.length > 0 ? (
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => void handleSendEvaluationCsvToProfessor()}
-              >
-                <MaterialCommunityIcons name="email-fast-outline" size={18} color={colors.primary} />
-                <Text style={styles.editButtonText}>
-                  Send Evaluation CSV to Professor ({event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Select in Edit Event'})
-                </Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                <TouchableOpacity
+                  style={styles.editButton}
+                  onPress={handleExportEvaluationStatistics}
+                >
+                  <MaterialCommunityIcons name="file-chart-outline" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>Export Statistics CSV</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.editButton}
+                  onPress={() => void handleSendEvaluationStatisticsToProfessor()}
+                  disabled={sendingEvaluationStatsCsv}
+                >
+                  <MaterialCommunityIcons name="chart-box-outline" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>
+                    {sendingEvaluationStatsCsv
+                      ? 'Sending Statistics...'
+                      : `Send Statistics Report to Professor (${event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Select in Edit Event'})`}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.editButton}
+                  onPress={() => void handleSendEvaluationCsvToProfessor()}
+                >
+                  <MaterialCommunityIcons name="email-fast-outline" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>
+                    Send Raw Answers CSV to Professor ({event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Select in Edit Event'})
+                  </Text>
+                </TouchableOpacity>
+              </View>
             ) : null}
             {evaluationSubmissions.length === 0 ? (
               <Card style={styles.evaluationSummaryCard}>
@@ -1456,26 +1538,82 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
             ) : (
               <>
                 <Card style={styles.evaluationSummaryCard}>
-                  <Text style={styles.emptyTitle}>Evaluation submissions</Text>
+                  <Text style={styles.emptyTitle}>Evaluation Statistical Report</Text>
                   <Text style={styles.emptyCopy}>
-                    {evaluationSubmissions.length} submission{evaluationSubmissions.length === 1 ? '' : 's'}.
+                    Descriptive statistics for speaker and event evaluations. Export or email this report directly to the professor.
                   </Text>
-                  <Text style={styles.emptyCopy}>Tap an answer to reveal the attendee details inside that answer block.</Text>
-                </Card>
-                {likertRatingSummaries.length > 0 ? (
-                  <Card style={styles.evaluationSummaryCard}>
-                    <Text style={styles.emptyTitle}>Likert Scale Rating Averages</Text>
-                    {likertRatingSummaries.map((item) => (
-                      <View key={`${item.targetName}-${item.question}`} style={styles.evaluationAnswerCard}>
-                        <Text style={styles.evaluationFieldLabel}>{item.targetName}</Text>
-                        <Text style={styles.evaluationQuestion}>{item.question}</Text>
+                  <View style={styles.progressStats}>
+                    <View style={styles.progressStat}>
+                      <Text style={styles.progressStatValue}>{evaluationStatsReport.totalSubmissions}</Text>
+                      <Text style={styles.progressStatLabel}>Submissions</Text>
+                    </View>
+                    <View style={styles.progressStat}>
+                      <Text style={styles.progressStatValue}>{evaluationStatsReport.uniqueRespondents}</Text>
+                      <Text style={styles.progressStatLabel}>Respondents</Text>
+                    </View>
+                    <View style={styles.progressStat}>
+                      <Text style={styles.progressStatValue}>
+                        {evaluationStatsReport.responseRatePercent !== null
+                          ? `${evaluationStatsReport.responseRatePercent}%`
+                          : 'N/A'}
+                      </Text>
+                      <Text style={styles.progressStatLabel}>Response rate</Text>
+                    </View>
+                    <View style={styles.progressStat}>
+                      <Text style={styles.progressStatValue}>
+                        {evaluationStatsReport.overallLikertMean !== null
+                          ? `${evaluationStatsReport.overallLikertMeanFormatted} / 5`
+                          : 'N/A'}
+                      </Text>
+                      <Text style={styles.progressStatLabel}>Overall mean</Text>
+                    </View>
+                  </View>
+                  {evaluationStatsReport.overallLikertMean !== null ? (
+                    <Text style={styles.progressText}>
+                      Verbal interpretation: {evaluationStatsReport.overallInterpretation} ({evaluationStatsReport.totalLikertRatings} Likert ratings)
+                    </Text>
+                  ) : null}
+                  {evaluationStatsReport.formSummaries.length > 0 ? (
+                    evaluationStatsReport.formSummaries.map((formStat) => (
+                      <View key={`form-stat-${formStat.targetId}-${formStat.targetName}`} style={styles.evaluationAnswerCard}>
+                        <Text style={styles.evaluationFieldLabel}>{formStat.targetName}</Text>
                         <Text style={styles.evaluationAnswer}>
-                          {item.average} / 5.0 avg • {item.count} rating{item.count === 1 ? '' : 's'}
+                          {formStat.meanFormatted !== 'N/A'
+                            ? `${formStat.meanFormatted} / 5.00 avg • ${formStat.interpretation}`
+                            : formStat.interpretation}{' '}
+                          ({formStat.submissionCount} submission{formStat.submissionCount === 1 ? '' : 's'})
                         </Text>
                       </View>
-                    ))}
-                  </Card>
-                ) : null}
+                    ))
+                  ) : null}
+                  {evaluationStatsReport.questionStats.map((stat) => (
+                    <View key={`q-stat-${stat.targetId}-${stat.question}`} style={styles.evaluationAnswerCard}>
+                      <Text style={styles.evaluationFieldLabel}>{stat.targetName}</Text>
+                      <Text style={styles.evaluationQuestion}>{stat.question}</Text>
+                      {stat.questionType === 'likert' ? (
+                        <>
+                          <Text style={styles.evaluationAnswer}>
+                            Mean: {stat.meanFormatted} / 5.00 • SD: {stat.stdDevFormatted} • Range: {stat.min}–{stat.max} • {stat.responseCount} response{stat.responseCount === 1 ? '' : 's'}
+                          </Text>
+                          <Text style={styles.progressText}>
+                            Interpretation: {stat.interpretation}
+                          </Text>
+                          <Text style={styles.progressText}>
+                            Distribution: {stat.topAnswerSummary}
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Text style={styles.evaluationAnswer}>
+                            {stat.responseCount} response{stat.responseCount === 1 ? '' : 's'} (Text / Choice)
+                          </Text>
+                          <Text style={styles.progressText}>{stat.topAnswerSummary}</Text>
+                        </>
+                      )}
+                    </View>
+                  ))}
+                  <Text style={styles.emptyCopy}>Tap an individual answer below to inspect attendee details.</Text>
+                </Card>
                 {evaluationSubmissions.map((submission) => (
                   <Card key={submission.id} style={styles.evaluationSubmissionCard}>
                     <View style={styles.evaluationSubmissionHeader}>
