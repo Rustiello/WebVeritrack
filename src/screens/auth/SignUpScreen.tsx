@@ -12,7 +12,6 @@ import {
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FirebaseError } from 'firebase/app';
-import * as DocumentPicker from 'expo-document-picker';
 
 import TextField from '../../components/TextField';
 import SelectField from '../../components/SelectField';
@@ -28,6 +27,7 @@ import {
   subscribeToSignupPolicy,
 } from '../../services/signupPolicyService';
 import { checkEmailExists, signUp } from '../../services/authService';
+import { findFreeElectiveMasterListMatchForEmail } from '../../services/freeElectiveMasterListService';
 import { setStoredAccountMode } from '../../services/preAuthOnboardingService';
 import { sanitizeSectionCode } from '../../utils/inputSecurity';
 import { PasswordRequirementsConfig, validatePassword } from '../../utils/passwordValidation';
@@ -36,14 +36,6 @@ import { useResponsiveLayout } from '../../utils/responsive';
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'SignUp'>;
 };
-
-type ComPdfFile = {
-  uri: string;
-  name: string;
-  size?: number;
-};
-
-const MAX_COM_PDF_SIZE_BYTES = 10 * 1024 * 1024;
 
 const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const { mode, colors, radius, spacing, typography } = useAppTheme();
@@ -56,8 +48,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const [year, setYear] = useState('');
   const [section, setSection] = useState('');
   const [course, setCourse] = useState('');
-  const [comPdf, setComPdf] = useState<ComPdfFile | null>(null);
-  const [freeElectiveBypassSelected, setFreeElectiveBypassSelected] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -343,47 +333,28 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
     loginLink: { alignItems: 'center', marginTop: spacing.xl },
     loginText: { ...typography.body },
     loginHighlight: { color: colors.primary, fontWeight: '700' },
-    uploadCard: {
+    masterListNoticeCard: {
       borderRadius: radius.lg,
       borderWidth: 1,
-      borderColor: comPdf || freeElectiveBypassSelected ? colors.primary : colors.border,
-      backgroundColor: comPdf || freeElectiveBypassSelected ? colors.primarySoft : colors.surfaceMuted,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
       padding: spacing.lg,
       gap: spacing.sm,
       marginBottom: spacing.lg,
     },
-    uploadTrigger: {
-      gap: spacing.sm,
-    },
-    uploadHeader: {
+    masterListHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
     },
-    uploadTitle: {
+    masterListTitle: {
       ...typography.bodyStrong,
       flex: 1,
     },
-    uploadCopy: {
+    masterListCopy: {
       ...typography.caption,
       color: colors.textMuted,
-    },
-    uploadFileName: {
-      ...typography.caption,
-      color: colors.primary,
-      fontWeight: '700',
-    },
-    uploadActions: {
-      gap: spacing.sm,
-    },
-    bypassButton: {
-      borderColor: freeElectiveBypassSelected ? colors.primary : colors.border,
-      backgroundColor: freeElectiveBypassSelected ? colors.primarySoft : colors.surface,
-    },
-    bypassCopy: {
-      ...typography.caption,
-      color: colors.textMuted,
-      marginTop: spacing.xs,
+      lineHeight: 18,
     },
     consentCard: {
       flexDirection: 'row',
@@ -540,55 +511,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
-  const handlePickComPdf = async () => {
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf',
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-
-      if (result.canceled) {
-        return;
-      }
-
-      const asset = result.assets[0];
-      if (!asset) {
-        return;
-      }
-
-      const fileName = asset.name || 'certificate-of-matriculation.pdf';
-      const isPdf = asset.mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
-
-      if (!isPdf) {
-        setFormError('Please upload your Certificate of Matriculation as a PDF file.');
-        return;
-      }
-
-      if (asset.size && asset.size > MAX_COM_PDF_SIZE_BYTES) {
-        setFormError('The COM PDF must be 10 MB or smaller.');
-        return;
-      }
-
-      setComPdf({
-        uri: asset.uri,
-        name: fileName,
-        size: asset.size,
-      });
-      setFreeElectiveBypassSelected(false);
-      setFormError('');
-    } catch (error) {
-      console.error('COM PDF picker failed:', error);
-      setFormError('We could not open the file picker right now. Please try again.');
-    }
-  };
-
-  const handleNotYetEnrolledPress = () => {
-    setComPdf(null);
-    setFreeElectiveBypassSelected(true);
-    setFormError('');
-  };
-
   const handleSignUp = async () => {
     const normalizedEmail = email.trim().toLowerCase();
     setFormError('');
@@ -643,14 +565,14 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
         department.trim(),
         year.trim(),
         section.trim(),
-        course.trim(),
-        comPdf ?? undefined
+        course.trim()
       );
+      const matchedEntry = await findFreeElectiveMasterListMatchForEmail(normalizedEmail).catch(() => null);
       Alert.alert(
         'Verify your email',
-        comPdf
-          ? `We sent a verification link to ${normalizedEmail}. Your COM was submitted for Free Elective review. Please verify your email before your account becomes an attendee account.`
-          : `We sent a verification link to ${normalizedEmail}. You can upload your COM later from Profile > Account Details. You will not see events specifically for Free Elective students until your COM is uploaded and approved.`
+        matchedEntry
+          ? `We sent a verification link to ${normalizedEmail}. Your email matched the Admin Free Elective master list (${[matchedEntry.year, matchedEntry.section].filter(Boolean).join(' · ') || 'Verified'}), so Free Elective seminars for your year and section will appear automatically once verified.`
+          : `We sent a verification link to ${normalizedEmail}. After verifying your email, you will see general and department seminars. Free Elective-only seminars appear automatically if your email is included in the Admin Free Elective CSV master list.`
       );
     } catch (error: any) {
       let message = 'Registration failed. Please try again.';
@@ -922,39 +844,14 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
                 }
               />
 
-              <View style={styles.uploadCard}>
-                <TouchableOpacity style={styles.uploadTrigger} activeOpacity={0.85} onPress={() => void handlePickComPdf()}>
-                  <View style={styles.uploadHeader}>
-                    <MaterialCommunityIcons
-                      name={comPdf ? 'file-check-outline' : freeElectiveBypassSelected ? 'file-clock-outline' : 'file-upload-outline'}
-                      size={22}
-                      color={comPdf || freeElectiveBypassSelected ? colors.primary : colors.textMuted}
-                    />
-                    <Text style={styles.uploadTitle}>Certificate of Matriculation PDF</Text>
-                    <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textMuted} />
-                  </View>
-                  <Text style={styles.uploadCopy}>
-                    Upload your COM if you're already enrolled in Free Elective.
-                  </Text>
-                  {comPdf ? (
-                    <Text style={styles.uploadFileName}>{comPdf.name}</Text>
-                  ) : freeElectiveBypassSelected ? (
-                    <Text style={styles.uploadFileName}>You can upload it later from Account Details</Text>
-                  ) : (
-                    <Text style={styles.uploadCopy}>PDF only, up to 10 MB.</Text>
-                  )}
-                </TouchableOpacity>
-                <View style={styles.uploadActions}>
-                  <CustomButton
-                    title="Not yet enrolled to free elective"
-                    onPress={handleNotYetEnrolledPress}
-                    variant="secondary"
-                    style={styles.bypassButton}
-                  />
-                  <Text style={styles.bypassCopy}>
-                    Use this if you haven't enrolled in Free Elective yet. You can upload your COM later from Profile &gt; Account Details. Free Elective-only events will stay hidden until your COM is uploaded and approved.
-                  </Text>
+              <View style={styles.masterListNoticeCard}>
+                <View style={styles.masterListHeader}>
+                  <MaterialCommunityIcons name="file-table-outline" size={22} color={colors.primary} />
+                  <Text style={styles.masterListTitle}>Free Elective Enrollment Check</Text>
                 </View>
+                <Text style={styles.masterListCopy}>
+                  No manual document upload is needed. When your account is created, VeriTrack automatically checks your email against the Admin Free Elective CSV master list and assigns your Free Elective year and section.
+                </Text>
               </View>
 
               <CustomButton

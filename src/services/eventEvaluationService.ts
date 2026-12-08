@@ -34,6 +34,48 @@ const deduplicateSubmissions = (submissions: EventEvaluationSubmission[]) =>
     submissions.reduce((unique, submission) => unique.set(submission.id, submission), new Map<string, EventEvaluationSubmission>()).values()
   );
 
+export const LIKERT_AGREEMENT_OPTIONS = [
+  '1 - Strongly Disagree',
+  '2 - Disagree',
+  '3 - Neutral',
+  '4 - Agree',
+  '5 - Strongly Agree',
+] as const;
+
+export const LIKERT_QUALITY_OPTIONS = [
+  '1 - Poor',
+  '2 - Fair',
+  '3 - Satisfactory',
+  '4 - Very Good',
+  '5 - Excellent',
+] as const;
+
+export const DEFAULT_LIKERT_OPTIONS: string[] = [...LIKERT_AGREEMENT_OPTIONS];
+
+export const SPEAKER_LIKERT_TEMPLATE_PROMPTS = [
+  'The guest speaker demonstrated strong mastery and expertise in the topic.',
+  'The guest speaker explained the concepts clearly and effectively.',
+  'The guest speaker kept the audience engaged and addressed questions well.',
+  'The session provided valuable and relevant takeaways.',
+] as const;
+
+export const getNormalizedLikertOptions = (options?: string[]): string[] => {
+  const cleaned = Array.from(
+    new Set((options ?? []).map((item) => item.trim()).filter(Boolean))
+  );
+  return cleaned.length >= 2 ? cleaned : [...DEFAULT_LIKERT_OPTIONS];
+};
+
+export const parseLikertScore = (answer: string): number | null => {
+  const match = answer.trim().match(/^(\d+)(?:\s*[-–:.]|\s|$)/);
+  if (!match) {
+    return null;
+  }
+
+  const score = Number(match[1]);
+  return Number.isFinite(score) && score >= 1 && score <= 10 ? score : null;
+};
+
 export const getEventEvaluationSubmissionId = (
   eventId: string,
   userId: string,

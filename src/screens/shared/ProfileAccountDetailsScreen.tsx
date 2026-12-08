@@ -3,7 +3,6 @@ import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
 import { format } from 'date-fns';
-import * as DocumentPicker from 'expo-document-picker';
 
 import Card from '../../components/Card';
 import CustomButton from '../../components/CustomButton';
@@ -13,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
 import {
   requestOrganizerAccess,
-  submitCurrentUserComForFreeElectiveReview,
+  syncCurrentUserFreeElectiveStatus,
   updateCurrentUserProfile,
 } from '../../services/authService';
 import {
@@ -24,15 +23,13 @@ import {
 } from '../../services/signupPolicyService';
 import { isAdminRole } from '../../models/types';
 
-const MAX_COM_PDF_SIZE_BYTES = 10 * 1024 * 1024;
-
 const ProfileAccountDetailsScreen: React.FC = () => {
   const { user, userProfile, refreshProfile } = useAuth();
   const { colors, radius, spacing, typography } = useAppTheme();
   const navigation = useNavigation<any>();
   const [savingProfile, setSavingProfile] = useState(false);
   const [requestingOrganizerAccess, setRequestingOrganizerAccess] = useState(false);
-  const [uploadingCom, setUploadingCom] = useState(false);
+  const [syncingMasterList, setSyncingMasterList] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [department, setDepartment] = useState('');
   const [year, setYear] = useState('');
@@ -48,26 +45,24 @@ const ProfileAccountDetailsScreen: React.FC = () => {
   const yearOptions = useMemo(() => signupPolicy.levelOptions, [signupPolicy.levelOptions]);
   const isOrganizer = userProfile?.role === 'organizer';
   const freeElectiveStatus = userProfile?.freeElectiveVerificationStatus ?? 'not_submitted';
-  const canUploadCom = userProfile?.role === 'attendee'
-    && (freeElectiveStatus === 'not_submitted' || freeElectiveStatus === 'rejected');
+  const freeElectiveMatchedDetails = [
+    userProfile?.freeElectiveYear || userProfile?.year,
+    userProfile?.freeElectiveSection,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const freeElectiveStatusLabel =
     freeElectiveStatus === 'approved'
-      ? 'Approved'
-      : freeElectiveStatus === 'pending'
-        ? 'Pending review'
-        : freeElectiveStatus === 'rejected'
-          ? 'Rejected'
-          : 'Not submitted';
+      ? freeElectiveMatchedDetails
+        ? `Enrolled (${freeElectiveMatchedDetails})`
+        : 'Enrolled (Master List Verified)'
+      : 'Not in Master List';
   const freeElectiveStatusCopy =
     isOrganizer
-      ? 'Your Free Elective eligibility was verified before your organizer access was approved.'
+      ? 'Organizer accounts have full access to manage department and Free Elective seminars.'
       : freeElectiveStatus === 'approved'
-      ? 'You are already included as a Free Elective Student.'
-      : freeElectiveStatus === 'pending'
-        ? 'Your COM has been uploaded and is waiting for review.'
-        : freeElectiveStatus === 'rejected'
-          ? 'Your last COM upload was not approved. You can upload a clearer copy below.'
-          : 'If you are already included as a Free Elective Student, upload your COM here so we can verify it.';
+        ? `Your account matched the Admin Free Elective CSV master list${freeElectiveMatchedDetails ? ` under ${freeElectiveMatchedDetails}` : ''}. Events targeting your year and section are unlocked.`
+        : 'Free Elective eligibility is determined automatically from the Admin CSV master list. If your admin just added you, tap Refresh Master List Status below.';
 
   const navigateToRoleHome = () => {
     if (isAdminRole(userProfile?.role)) {
@@ -292,64 +287,35 @@ const ProfileAccountDetailsScreen: React.FC = () => {
     }
   };
 
-  const handlePickComPdf = async () => {
+  const handleSyncMasterListStatus = async () => {
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf',
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-
-      if (result.canceled) {
-        return;
+      setSyncingMasterList(true);
+      const updated = await syncCurrentUserFreeElectiveStatus();
+      await refreshProfile();
+      if (updated?.freeElectiveVerificationStatus === 'approved') {
+        const matchedLabel = [updated.freeElectiveYear || updated.year, updated.freeElectiveSection]
+          .filter(Boolean)
+          .join(' · ');
+        Alert.alert(
+          'Master list verified',
+          `Your email matched the Free Elective CSV master list${matchedLabel ? ` (${matchedLabel})` : ''}.`
+        );
+      } else {
+        Alert.alert(
+          'Not listed yet',
+          'Your email is not currently in the Admin Free Elective CSV master list. Contact an admin if you believe this is an error.'
+        );
       }
-
-      const asset = result.assets[0];
-      if (!asset) {
-        return;
-      }
-
-      const fileName = asset.name || 'certificate-of-matriculation.pdf';
-      const isPdf = asset.mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
-
-      if (!isPdf) {
-        Alert.alert('Invalid file', 'Please upload your Certificate of Matriculation as a PDF file.');
-        return;
-      }
-
-      if (asset.size && asset.size > MAX_COM_PDF_SIZE_BYTES) {
-        Alert.alert('File too large', 'The COM PDF must be 10 MB or smaller.');
-        return;
-      }
-
-      setUploadingCom(true);
-      const submission = await submitCurrentUserComForFreeElectiveReview({
-        uri: asset.uri,
-        name: fileName,
-      });
-
-      try {
-        await refreshProfile();
-      } catch (refreshError) {
-        console.warn('Profile refresh after COM upload failed, but the write may have already succeeded.', refreshError);
-      }
-
-      Alert.alert(
-        'COM uploaded',
-        submission.freeElectiveVerificationStatus === 'approved'
-          ? 'Your COM was approved automatically. You are now included as a Free Elective Student.'
-          : 'Your COM was uploaded and is now waiting for review.'
-      );
     } catch (error) {
       console.error(error);
       Alert.alert(
-        'Upload failed',
+        'Sync failed',
         error instanceof Error && error.message.trim()
           ? error.message
-          : 'We could not upload your COM right now.'
+          : 'We could not check the Free Elective master list right now.'
       );
     } finally {
-      setUploadingCom(false);
+      setSyncingMasterList(false);
     }
   };
 
@@ -551,19 +517,13 @@ const ProfileAccountDetailsScreen: React.FC = () => {
             <Text style={styles.freeElectiveStatusText}>{freeElectiveStatusCopy}</Text>
           </View>
 
-          {canUploadCom ? (
-            <>
-              <Text style={styles.freeElectiveCopy}>
-                Upload your COM here if you skipped it during signup, or replace an older file on your account.
-              </Text>
-
-              <CustomButton
-                title="Upload COM PDF"
-                onPress={handlePickComPdf}
-                loading={uploadingCom}
-                variant="secondary"
-              />
-            </>
+          {userProfile?.role === 'attendee' ? (
+            <CustomButton
+              title="Check Master List Status"
+              onPress={() => void handleSyncMasterListStatus()}
+              loading={syncingMasterList}
+              variant="secondary"
+            />
           ) : null}
         </Card>
         ) : null}

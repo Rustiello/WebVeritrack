@@ -1,5 +1,6 @@
 import { Event, isAdminRole, VeriTrackUser } from '../models/types';
 import { DEPARTMENT_OPTIONS } from '../constants/academicOptions';
+import { normalizeFreeElectiveSection, normalizeFreeElectiveYear } from './freeElectiveMasterListService';
 
 export const FREE_ELECTIVE_AUDIENCE_TAG = 'free-elective';
 export const FREE_ELECTIVE_AUDIENCE_LABEL = 'Free Elective Students';
@@ -20,6 +21,12 @@ export const getNormalizedCourses = (courses: Array<string | null | undefined> =
 
 export const getNormalizedDepartments = (departments: Array<string | null | undefined> = []) =>
   getNormalizedValues(departments);
+
+export const getNormalizedYears = (years: Array<string | null | undefined> = []) =>
+  getNormalizedValues(years.map((value) => normalizeFreeElectiveYear(value)));
+
+export const getNormalizedSections = (sections: Array<string | null | undefined> = []) =>
+  getNormalizedValues(sections.map((value) => normalizeFreeElectiveSection(value)));
 
 export const getDepartmentForCourse = (course?: string | null) => {
   const normalizedCourse = normalizeAudienceValue(course);
@@ -79,21 +86,59 @@ export const canUserViewEvent = (event: Event, userProfile: VeriTrackUser | null
     return true;
   }
 
-  const allowedDepartments = event.visibleToDepartments ?? [];
-  const allowedCourses = event.visibleToCourses ?? [];
-  const allowedAudienceTags = event.visibleToAudienceTags ?? [];
-  if (allowedDepartments.length === 0 && allowedCourses.length === 0 && allowedAudienceTags.length === 0) {
+  const allowedDepartments = getNormalizedDepartments(event.visibleToDepartments ?? []);
+  const allowedCourses = getNormalizedCourses(event.visibleToCourses ?? []);
+  const allowedAudienceTags = getNormalizedValues(event.visibleToAudienceTags ?? []);
+  const allowedYears = getNormalizedYears(event.visibleToYears ?? []);
+  const allowedSections = getNormalizedSections(event.visibleToSections ?? []);
+
+  if (
+    allowedDepartments.length === 0
+    && allowedCourses.length === 0
+    && allowedAudienceTags.length === 0
+    && allowedYears.length === 0
+    && allowedSections.length === 0
+  ) {
     return true;
   }
 
   const userDepartment = getAudienceDepartmentForUser(userProfile);
+  const matchesDepartment = matchesAudienceValues(allowedDepartments, userDepartment);
+  const matchesCourse = matchesAudienceValues(allowedCourses, userProfile.course);
+  const requiresFreeElective = matchesAudienceValues(allowedAudienceTags, FREE_ELECTIVE_AUDIENCE_TAG);
+  const matchesFreeElective = requiresFreeElective && userProfile.freeElectiveVerificationStatus === 'approved';
+  const hasGroupFilter =
+    allowedDepartments.length > 0
+    || allowedCourses.length > 0
+    || allowedAudienceTags.length > 0;
 
-  return matchesAudienceValues(allowedDepartments, userDepartment)
-    || matchesAudienceValues(allowedCourses, userProfile.course)
-    || (
-      matchesAudienceValues(allowedAudienceTags, FREE_ELECTIVE_AUDIENCE_TAG)
-      && userProfile.freeElectiveVerificationStatus === 'approved'
-    );
+  if (hasGroupFilter && !(matchesDepartment || matchesCourse || matchesFreeElective)) {
+    return false;
+  }
+
+  if (allowedYears.length > 0) {
+    const userYearCandidates = getNormalizedYears([
+      ...(matchesFreeElective ? [userProfile.freeElectiveYear] : []),
+      userProfile.year,
+    ]);
+    if (!userYearCandidates.some((candidate) => allowedYears.includes(candidate))) {
+      return false;
+    }
+  }
+
+  if (allowedSections.length > 0) {
+    const userSectionCandidates = getNormalizedSections([
+      ...(matchesFreeElective ? [userProfile.freeElectiveSection] : []),
+      ...(!requiresFreeElective || matchesDepartment || matchesCourse || !userProfile.freeElectiveSection
+        ? [userProfile.section]
+        : []),
+    ]);
+    if (!userSectionCandidates.some((candidate) => allowedSections.includes(candidate))) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 export const canOrganizerAccessEvent = (event: Event, userProfile: VeriTrackUser | null) => {
@@ -121,23 +166,29 @@ export const formatAudienceLabel = (values: string[] = [], emptyLabel = 'All aud
   return normalized.length > 0 ? normalized.join(', ') : emptyLabel;
 };
 
-export const formatEventAudienceLabel = (event: Pick<Event, 'visibleToDepartments' | 'visibleToCourses' | 'visibleToAudienceTags'>) => {
+export const formatEventAudienceLabel = (
+  event: Pick<Event, 'visibleToDepartments' | 'visibleToCourses' | 'visibleToAudienceTags' | 'visibleToYears' | 'visibleToSections'>
+) => {
   const departments = getNormalizedDepartments(event.visibleToDepartments);
   const fallbackDepartmentsFromCourses = getNormalizedDepartments(
     getNormalizedCourses(event.visibleToCourses).map((course) => getDepartmentForCourse(course) ?? course)
   );
   const audienceTags = getNormalizedValues(event.visibleToAudienceTags);
+  const years = getNormalizedYears(event.visibleToYears);
+  const sections = getNormalizedSections(event.visibleToSections);
   const labels = [
     ...getNormalizedDepartments([
       ...departments,
       ...fallbackDepartmentsFromCourses,
     ]),
     ...(audienceTags.includes(FREE_ELECTIVE_AUDIENCE_TAG) ? [FREE_ELECTIVE_AUDIENCE_LABEL] : []),
+    ...(years.length > 0 ? [`Years: ${years.join(', ')}`] : []),
+    ...(sections.length > 0 ? [`Sections: ${sections.join(', ')}`] : []),
   ];
 
   if (!labels.length) {
-    return 'All departments';
+    return 'All audiences';
   }
 
-  return `Audience: ${labels.join(', ')}`;
+  return `Audience: ${labels.join(' · ')}`;
 };

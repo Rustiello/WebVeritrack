@@ -34,6 +34,8 @@ export type CreateEventDraft = {
   form: CreateEventDraftForm;
   selectedDepartments: string[];
   selectedAudienceTags: string[];
+  selectedYears?: string[];
+  selectedSections?: string[];
   certificateTemplate: CertificateTemplate;
   certificateEvaluationTiming: CertificateEvaluationTiming;
   remoteQuestions: RemoteFormQuestion[];
@@ -129,6 +131,8 @@ export const getCreateEventDraft = async (uid: string): Promise<CreateEventDraft
     form: data.form,
     selectedDepartments: Array.isArray(data.selectedDepartments) ? data.selectedDepartments : [],
     selectedAudienceTags: Array.isArray(data.selectedAudienceTags) ? data.selectedAudienceTags : [],
+    selectedYears: Array.isArray(data.selectedYears) ? data.selectedYears : [],
+    selectedSections: Array.isArray(data.selectedSections) ? data.selectedSections : [],
     certificateTemplate: data.certificateTemplate ?? 'classic',
     certificateEvaluationTiming:
       data.form?.certificateEvaluationTiming ?? data.certificateEvaluationTiming ?? 'afterEvent',

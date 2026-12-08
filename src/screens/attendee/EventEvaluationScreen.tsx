@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 
 import Card from '../../components/Card';
 import CustomButton from '../../components/CustomButton';
+import LikertScaleSelector from '../../components/LikertScaleSelector';
 import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
 import {
@@ -471,6 +472,13 @@ const EventEvaluationScreen: React.FC<Props> = ({ route, navigation }) => {
               ) : (
                 <Text style={styles.sectionCopy}>This checkbox question does not have any options yet.</Text>
               )
+            ) : question.type === 'likert' ? (
+              <LikertScaleSelector
+                options={question.options}
+                value={answers[question.id] ?? ''}
+                onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))}
+                disabled={isUpdateLocked}
+              />
             ) : (
               <TextInput
                 style={[styles.textInput, { minHeight: 96 }]}

@@ -18,13 +18,26 @@ import {
   EventCertificateEvaluation,
   EventCertificateEvaluationMode,
   RemoteFormQuestion,
+  RemoteFormQuestionType,
   isAdminRole,
 } from '../../models/types';
+import {
+  DEFAULT_LIKERT_OPTIONS,
+  LIKERT_AGREEMENT_OPTIONS,
+  LIKERT_QUALITY_OPTIONS,
+  SPEAKER_LIKERT_TEMPLATE_PROMPTS,
+} from '../../services/eventEvaluationService';
 import {
   FREE_ELECTIVE_AUDIENCE_LABEL,
   FREE_ELECTIVE_AUDIENCE_TAG,
   getNormalizedDepartments,
+  getNormalizedSections,
+  getNormalizedYears,
 } from '../../services/eventAudienceService';
+import {
+  DEFAULT_FREE_ELECTIVE_MASTER_LIST,
+  subscribeToFreeElectiveMasterList,
+} from '../../services/freeElectiveMasterListService';
 import {
   clearCreateEventDraft,
   CreateEventDraftForm,
@@ -46,7 +59,7 @@ import {
 } from '../../utils/location';
 import { useResponsiveLayout } from '../../utils/responsive';
 
-type QuestionType = 'text' | 'checkbox';
+type QuestionType = RemoteFormQuestionType;
 type Region = {
   latitude: number;
   longitude: number;
@@ -64,12 +77,20 @@ type MapPressEvent = {
 
 type EventFormState = CreateEventDraftForm;
 
-const createRemoteQuestion = (type: QuestionType = 'text'): RemoteFormQuestion => ({
+const createRemoteQuestion = (
+  type: QuestionType = 'text',
+  prompt = ''
+): RemoteFormQuestion => ({
   id: `question-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-  prompt: '',
+  prompt,
   type,
   required: true,
-  options: type === 'checkbox' ? [''] : undefined,
+  options:
+    type === 'checkbox'
+      ? ['']
+      : type === 'likert'
+        ? [...DEFAULT_LIKERT_OPTIONS]
+        : undefined,
 });
 
 const getEvaluationModeLabel = (mode: EventCertificateEvaluationMode) =>
@@ -248,6 +269,8 @@ const shouldPersistDraft = ({
   certificateEvaluationTiming,
   selectedDepartments,
   selectedAudienceTags,
+  selectedYears,
+  selectedSections,
   remoteQuestions,
   certificateEvaluationForms,
   coverImageUri,
@@ -257,6 +280,8 @@ const shouldPersistDraft = ({
   certificateEvaluationTiming: CertificateEvaluationTiming;
   selectedDepartments: string[];
   selectedAudienceTags: string[];
+  selectedYears: string[];
+  selectedSections: string[];
   remoteQuestions: RemoteFormQuestion[];
   certificateEvaluationForms: EventCertificateEvaluation[];
   coverImageUri: string | null;
@@ -278,6 +303,8 @@ const shouldPersistDraft = ({
     || certificateEvaluationTiming !== 'afterEvent'
     || selectedDepartments.length > 0
     || selectedAudienceTags.length > 0
+    || selectedYears.length > 0
+    || selectedSections.length > 0
     || remoteQuestions.length > 0
     || certificateEvaluationForms.length > 0
     || Boolean(coverImageUri)
@@ -347,6 +374,8 @@ const CreateEventScreen: React.FC = () => {
   const [mapPickerVisible, setMapPickerVisible] = useState(false);
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
   const [selectedAudienceTags, setSelectedAudienceTags] = useState<string[]>([]);
+  const [selectedYears, setSelectedYears] = useState<string[]>([]);
+  const [selectedSections, setSelectedSections] = useState<string[]>([]);
   const [certificateTemplate, setCertificateTemplate] = useState<CertificateTemplate>('classic');
   const [remoteQuestions, setRemoteQuestions] = useState<RemoteFormQuestion[]>([]);
   const [certificateEvaluationForms, setCertificateEvaluationForms] = useState<EventCertificateEvaluation[]>([]);
@@ -357,6 +386,9 @@ const CreateEventScreen: React.FC = () => {
   const [signupAudienceDepartments, setSignupAudienceDepartments] = useState<string[]>(
     getSignupPolicyDepartmentOptions(DEFAULT_SIGNUP_POLICY)
   );
+  const [signupPolicyYears, setSignupPolicyYears] = useState<string[]>(DEFAULT_SIGNUP_POLICY.levelOptions);
+  const [masterListYears, setMasterListYears] = useState<string[]>(DEFAULT_FREE_ELECTIVE_MASTER_LIST.years);
+  const [masterListSections, setMasterListSections] = useState<string[]>(DEFAULT_FREE_ELECTIVE_MASTER_LIST.sections);
   const useFullscreenAndroidMapModal = false;
   const [form, setForm] = useState<EventFormState>(defaultForm);
   // The Android Maps key is consumed when the native app is built; Expo does
@@ -382,6 +414,16 @@ const CreateEventScreen: React.FC = () => {
     [selectedDepartments, signupAudienceDepartments]
   );
 
+  const yearOptions = useMemo(
+    () => getNormalizedYears([...signupPolicyYears, ...masterListYears, ...selectedYears]),
+    [masterListYears, selectedYears, signupPolicyYears]
+  );
+
+  const sectionOptions = useMemo(
+    () => getNormalizedSections([...masterListSections, ...selectedSections]),
+    [masterListSections, selectedSections]
+  );
+
   useEffect(() => {
     const interval = setInterval(() => setDeviceTime(Date.now()), 30_000);
     return () => clearInterval(interval);
@@ -391,13 +433,29 @@ const CreateEventScreen: React.FC = () => {
     const unsubscribe = subscribeToSignupPolicy(
       (policy) => {
         setSignupAudienceDepartments(getSignupPolicyDepartmentOptions(policy));
+        setSignupPolicyYears(policy.levelOptions);
       },
       () => {
         setSignupAudienceDepartments(getSignupPolicyDepartmentOptions(DEFAULT_SIGNUP_POLICY));
+        setSignupPolicyYears(DEFAULT_SIGNUP_POLICY.levelOptions);
       }
     );
 
-    return unsubscribe;
+    const unsubscribeMasterList = subscribeToFreeElectiveMasterList(
+      (config) => {
+        setMasterListYears(config.years);
+        setMasterListSections(config.sections);
+      },
+      () => {
+        setMasterListYears(DEFAULT_FREE_ELECTIVE_MASTER_LIST.years);
+        setMasterListSections(DEFAULT_FREE_ELECTIVE_MASTER_LIST.sections);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+      unsubscribeMasterList();
+    };
   }, []);
 
   useEffect(() => {
@@ -425,6 +483,8 @@ const CreateEventScreen: React.FC = () => {
             setCertificateTemplate(draft.certificateTemplate);
             setSelectedDepartments(draft.selectedDepartments);
             setSelectedAudienceTags(draft.selectedAudienceTags);
+            setSelectedYears(draft.selectedYears ?? []);
+            setSelectedSections(draft.selectedSections ?? []);
             setRemoteQuestions(draft.remoteQuestions);
             setCertificateEvaluationForms(restoredForms);
             setCoverImageUri(draft.coverImageUri);
@@ -435,6 +495,8 @@ const CreateEventScreen: React.FC = () => {
             setCertificateTemplate('classic');
             setSelectedDepartments([]);
             setSelectedAudienceTags([]);
+            setSelectedYears([]);
+            setSelectedSections([]);
             setRemoteQuestions([]);
             setCertificateEvaluationForms([]);
             setCoverImageUri(null);
@@ -477,6 +539,8 @@ const CreateEventScreen: React.FC = () => {
         setCertificateTemplate(event.certificateTemplate ?? 'classic');
         setSelectedDepartments(event.visibleToDepartments ?? []);
         setSelectedAudienceTags(event.visibleToAudienceTags ?? []);
+        setSelectedYears(event.visibleToYears ?? []);
+        setSelectedSections(event.visibleToSections ?? []);
         setRemoteQuestions(event.remoteAttendanceForm?.questions ?? []);
         setCertificateEvaluationForms(
           deriveEvaluationForms(event.evaluationConfig).map((form, index) => ({
@@ -512,6 +576,8 @@ const CreateEventScreen: React.FC = () => {
           certificateEvaluationTiming,
           selectedDepartments,
           selectedAudienceTags,
+          selectedYears,
+          selectedSections,
           remoteQuestions,
           certificateEvaluationForms,
           coverImageUri,
@@ -529,6 +595,8 @@ const CreateEventScreen: React.FC = () => {
           form,
           selectedDepartments,
           selectedAudienceTags,
+          selectedYears,
+          selectedSections,
           certificateTemplate,
           certificateEvaluationTiming,
           remoteQuestions,
@@ -562,6 +630,8 @@ const CreateEventScreen: React.FC = () => {
     remoteQuestions,
     selectedAudienceTags,
     selectedDepartments,
+    selectedSections,
+    selectedYears,
     userProfile?.uid,
   ]);
 
@@ -834,6 +904,22 @@ const CreateEventScreen: React.FC = () => {
     );
   };
 
+  const toggleYear = (year: string) => {
+    setSelectedYears((current) =>
+      current.includes(year)
+        ? current.filter((item) => item !== year)
+        : [...current, year]
+    );
+  };
+
+  const toggleSection = (section: string) => {
+    setSelectedSections((current) =>
+      current.includes(section)
+        ? current.filter((item) => item !== section)
+        : [...current, section]
+    );
+  };
+
   const addRemoteQuestion = (type: QuestionType) =>
     setRemoteQuestions((current) => [...current, createRemoteQuestion(type)]);
 
@@ -889,6 +975,32 @@ const CreateEventScreen: React.FC = () => {
       current.map((form) =>
         form.id === formId ? { ...form, questions: [...form.questions, createRemoteQuestion(type)] } : form
       )
+    );
+
+  const addSpeakerLikertRubric = (formId: string) =>
+    setCertificateEvaluationForms((current) =>
+      current.map((form) => {
+        if (form.id !== formId) {
+          return form;
+        }
+
+        const existingNonEmptyQuestions = form.questions.filter((question) => question.prompt.trim().length > 0);
+        const existingPrompts = new Set(
+          existingNonEmptyQuestions.map((question) => question.prompt.trim().toLowerCase())
+        );
+        const rubricQuestions = SPEAKER_LIKERT_TEMPLATE_PROMPTS
+          .filter((prompt) => !existingPrompts.has(prompt.toLowerCase()))
+          .map((prompt) => createRemoteQuestion('likert', prompt));
+
+        if (rubricQuestions.length === 0) {
+          return form;
+        }
+
+        return {
+          ...form,
+          questions: [...existingNonEmptyQuestions, ...rubricQuestions],
+        };
+      })
     );
 
   const updateCertificateEvaluationQuestion = (
@@ -1066,8 +1178,8 @@ const CreateEventScreen: React.FC = () => {
       questions.some(
         (question) =>
           !question.prompt.trim()
-          || (question.type === 'checkbox'
-            && (question.options ?? []).map((option) => option.trim()).filter(Boolean).length === 0)
+          || ((question.type === 'checkbox' || question.type === 'likert')
+            && (question.options ?? []).map((option) => option.trim()).filter(Boolean).length < (question.type === 'likert' ? 2 : 1))
       );
 
     if (form.remoteAttendanceEnabled) {
@@ -1150,6 +1262,8 @@ const CreateEventScreen: React.FC = () => {
         visibleToCourses: [],
         visibleToDepartments: getNormalizedDepartments(selectedDepartments),
         visibleToAudienceTags: selectedAudienceTags,
+        visibleToYears: getNormalizedYears(selectedYears),
+        visibleToSections: getNormalizedSections(selectedSections),
         certificateMode: form.certificateMode,
         certificateTemplate: form.certificateMode === 'app' ? certificateTemplate : undefined,
         autoGenerateCertificates: form.certificateMode === 'app',
@@ -1278,7 +1392,10 @@ const CreateEventScreen: React.FC = () => {
     questions.map((question, index) => (
       <Card key={question.id}>
         <View style={styles.checkpointHeader}>
-          <Text style={styles.sectionTitle}>Question {index + 1}</Text>
+          <Text style={styles.sectionTitle}>
+            Question {index + 1} •{' '}
+            {question.type === 'likert' ? 'Likert Scale' : question.type === 'checkbox' ? 'Checkbox' : 'Text'}
+          </Text>
           <TouchableOpacity style={styles.iconButton} onPress={() => removeQuestion(question.id)}>
             <MaterialCommunityIcons name="trash-can-outline" size={18} color={colors.error} />
           </TouchableOpacity>
@@ -1287,6 +1404,11 @@ const CreateEventScreen: React.FC = () => {
           label="Prompt"
           value={question.prompt}
           onChangeText={(value) => updateQuestion(question.id, { prompt: value })}
+          hint={
+            question.type === 'likert'
+              ? 'Example: The guest speaker explained the topic clearly.'
+              : undefined
+          }
         />
         <View style={styles.switchRow}>
           <View style={styles.switchCopy}>
@@ -1319,6 +1441,37 @@ const CreateEventScreen: React.FC = () => {
               onPress={() => updateQuestion(question.id, { options: [...(question.options ?? []), ''] })}
             />
           </>
+        ) : question.type === 'likert' ? (
+          <View style={styles.settingBlock}>
+            <Text style={styles.switchTitle}>Likert Scale Options</Text>
+            <Text style={styles.switchText}>Choose a preset 5-point scale or customize each rating label below.</Text>
+            <View style={styles.chipRow}>
+              <TouchableOpacity
+                style={styles.chip}
+                onPress={() => updateQuestion(question.id, { options: [...LIKERT_AGREEMENT_OPTIONS] })}
+              >
+                <Text style={styles.chipText}>1-5 Agreement</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.chip}
+                onPress={() => updateQuestion(question.id, { options: [...LIKERT_QUALITY_OPTIONS] })}
+              >
+                <Text style={styles.chipText}>1-5 Quality</Text>
+              </TouchableOpacity>
+            </View>
+            {(question.options?.length ? question.options : DEFAULT_LIKERT_OPTIONS).map((option, optionIndex) => (
+              <TextField
+                key={`${question.id}-likert-${optionIndex}`}
+                label={`Scale level ${optionIndex + 1}`}
+                value={option}
+                onChangeText={(value) => {
+                  const base = question.options?.length ? [...question.options] : [...DEFAULT_LIKERT_OPTIONS];
+                  base[optionIndex] = value;
+                  updateQuestion(question.id, { options: base });
+                }}
+              />
+            ))}
+          </View>
         ) : null}
       </Card>
     ));
@@ -1365,7 +1518,7 @@ const CreateEventScreen: React.FC = () => {
         <Text style={styles.heroEyebrow}>VERITRACK</Text>
         <Text style={styles.heroTitle}>{editingEventId ? 'Edit event' : 'Create event'}</Text>
         <Text style={styles.heroCopy}>
-          Build a seminar or a field trip with checkpoint windows, geofences, and certificate rules in one place.
+          Build an academic seminar or event with checkpoint windows, geofences, and certificate rules in one place.
         </Text>
         {!editingEventId ? <Text style={styles.heroStatus}>{draftStatusCopy}</Text> : null}
       </View>
@@ -1474,6 +1627,50 @@ const CreateEventScreen: React.FC = () => {
             );
           })}
         </View>
+        {yearOptions.length > 0 ? (
+          <View style={{ marginTop: spacing.md }}>
+            <Text style={styles.switchTitle}>Target Year Levels</Text>
+            <Text style={styles.switchText}>Leave empty to allow all year levels, or choose which years can see this event.</Text>
+            <View style={[styles.chipRow, { marginTop: spacing.xs }]}>
+              {yearOptions.map((year) => {
+                const isActive = selectedYears.includes(year);
+                return (
+                  <TouchableOpacity
+                    key={year}
+                    style={[styles.chip, isActive && styles.chipActive]}
+                    onPress={() => toggleYear(year)}
+                  >
+                    <Text style={[styles.chipText, isActive && styles.chipTextActive]}>{year}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        <View style={{ marginTop: spacing.md }}>
+          <Text style={styles.switchTitle}>Target Free Elective Sections</Text>
+          <Text style={styles.switchText}>
+            {sectionOptions.length > 0
+              ? 'Select specific sections from the uploaded Free Elective CSV master list, or leave empty for all sections.'
+              : 'Upload a Free Elective CSV master list to populate section filters here.'}
+          </Text>
+          {sectionOptions.length > 0 ? (
+            <View style={[styles.chipRow, { marginTop: spacing.xs }]}>
+              {sectionOptions.map((section) => {
+                const isActive = selectedSections.includes(section);
+                return (
+                  <TouchableOpacity
+                    key={section}
+                    style={[styles.chip, isActive && styles.chipActive]}
+                    onPress={() => toggleSection(section)}
+                  >
+                    <Text style={[styles.chipText, isActive && styles.chipTextActive]}>{section}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
         <View style={[styles.switchRow, { marginTop: spacing.md }]}>
           <View style={styles.switchCopy}>
             <Text style={styles.switchTitle}>In-app certificates</Text>
@@ -1506,7 +1703,7 @@ const CreateEventScreen: React.FC = () => {
       <Card>
         <Text style={styles.sectionTitle}>Certificate evaluation flow</Text>
         <Text style={styles.sectionCopy}>
-          Add an evaluation, then choose whether it is for Speaker 1, Speaker 2, or After event.
+          Add evaluations for Guest Speakers (including Likert scale ratings) or an After Event form.
         </Text>
         <Text style={styles.sectionCopy}>
           {certificateEvaluationForms.length > 0
@@ -1556,7 +1753,7 @@ const CreateEventScreen: React.FC = () => {
                   label="Evaluation title"
                   value={evaluationForm.title}
                   onChangeText={(value) => updateCertificateEvaluationForm(evaluationForm.id, { title: value })}
-                  hint="Examples: Evaluation 1, Speaker Feedback, Takeaways"
+                  hint="Examples: Guest Speaker 1 - Dr. Cruz, Speaker Feedback, Takeaways"
                 />
                 <View style={styles.settingBlock}>
                   <Text style={styles.switchTitle}>Mode</Text>
@@ -1613,6 +1810,11 @@ const CreateEventScreen: React.FC = () => {
                 )}
                 <View style={styles.actionRow}>
                   <CustomButton
+                    title="Add Likert scale"
+                    variant="secondary"
+                    onPress={() => addCertificateEvaluationQuestion(evaluationForm.id, 'likert')}
+                  />
+                  <CustomButton
                     title="Add text question"
                     variant="secondary"
                     onPress={() => addCertificateEvaluationQuestion(evaluationForm.id, 'text')}
@@ -1622,6 +1824,13 @@ const CreateEventScreen: React.FC = () => {
                     variant="secondary"
                     onPress={() => addCertificateEvaluationQuestion(evaluationForm.id, 'checkbox')}
                   />
+                  {isSpeakerEvaluationMode(evaluationForm.mode) ? (
+                    <CustomButton
+                      title="Add speaker Likert rubric"
+                      variant="secondary"
+                      onPress={() => addSpeakerLikertRubric(evaluationForm.id)}
+                    />
+                  ) : null}
                 </View>
                 {renderQuestionEditor(
                   evaluationForm.questions,

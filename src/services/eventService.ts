@@ -23,7 +23,13 @@ import {
   RemoteFormQuestion,
 } from '../models/types';
 import { normalizeCertificateTemplateConfig } from './certificateTemplateService';
-import { getNormalizedCourses, getNormalizedDepartments } from './eventAudienceService';
+import { getNormalizedLikertOptions } from './eventEvaluationService';
+import {
+  getNormalizedCourses,
+  getNormalizedDepartments,
+  getNormalizedSections,
+  getNormalizedYears,
+} from './eventAudienceService';
 import { subscribeToSharedFirestoreListener } from './sharedFirestoreListener';
 import {
   sanitizeFiniteNumber,
@@ -72,27 +78,37 @@ export const getEventStatusFromDates = (
   return 'live';
 };
 
-const normalizeRemoteQuestion = (question: RemoteFormQuestion): RemoteFormQuestion => ({
-  id: sanitizePlainText(question.id, { fieldName: 'Question ID', minLength: 1, maxLength: 120 }),
-  prompt: sanitizePlainText(question.prompt, {
-    fieldName: 'Question prompt',
-    minLength: 1,
-    maxLength: 200,
-  }),
-  type: question.type,
-  required: Boolean(question.required),
-  options:
-    question.type === 'checkbox'
-      ? Array.from(new Set(
-          (question.options ?? [])
-            .map((option) => sanitizeOptionalPlainText(option, {
-              fieldName: 'Question option',
-              maxLength: 120,
-            }))
-            .filter(Boolean) as string[]
-        ))
-      : undefined,
-});
+const normalizeRemoteQuestion = (question: RemoteFormQuestion): RemoteFormQuestion => {
+  const sanitizedOptions = Array.from(
+    new Set(
+      (question.options ?? [])
+        .map((option) =>
+          sanitizeOptionalPlainText(option, {
+            fieldName: 'Question option',
+            maxLength: 120,
+          })
+        )
+        .filter(Boolean) as string[]
+    )
+  );
+
+  return {
+    id: sanitizePlainText(question.id, { fieldName: 'Question ID', minLength: 1, maxLength: 120 }),
+    prompt: sanitizePlainText(question.prompt, {
+      fieldName: 'Question prompt',
+      minLength: 1,
+      maxLength: 200,
+    }),
+    type: question.type,
+    required: Boolean(question.required),
+    options:
+      question.type === 'checkbox'
+        ? sanitizedOptions
+        : question.type === 'likert'
+          ? getNormalizedLikertOptions(sanitizedOptions)
+          : undefined,
+  };
+};
 
 const normalizeRemoteAttendanceForm = (
   config: RemoteAttendanceFormConfig | undefined
@@ -223,6 +239,8 @@ const convertEvent = (id: string, data: any): Event => {
     visibleToCourses: getNormalizedCourses(data.visibleToCourses),
     visibleToDepartments: getNormalizedDepartments(data.visibleToDepartments),
     visibleToAudienceTags: getNormalizedCourses(data.visibleToAudienceTags),
+    visibleToYears: getNormalizedYears(data.visibleToYears),
+    visibleToSections: getNormalizedSections(data.visibleToSections),
     attendeeCount: Number.isFinite(data.attendeeCount) ? Number(data.attendeeCount) : 0,
     status: getEventStatusFromDates(startDate, endDate),
     eventType: 'seminar',
@@ -281,6 +299,8 @@ const normalizeEventInput = (eventData: Partial<Event>) => ({
   visibleToCourses: getNormalizedCourses(eventData.visibleToCourses),
   visibleToDepartments: getNormalizedDepartments(eventData.visibleToDepartments),
   visibleToAudienceTags: getNormalizedCourses(eventData.visibleToAudienceTags),
+  visibleToYears: getNormalizedYears(eventData.visibleToYears),
+  visibleToSections: getNormalizedSections(eventData.visibleToSections),
   eventType: 'seminar',
 });
 
@@ -483,6 +503,27 @@ export const updateEventVisibleAudienceTags = async (
   });
 };
 
+export const updateEventAudienceSettings = async (
+  eventId: string,
+  audience: {
+    visibleToDepartments: string[];
+    visibleToAudienceTags: string[];
+    visibleToYears: string[];
+    visibleToSections: string[];
+  }
+): Promise<void> => {
+  await updateDoc(
+    doc(db, 'events', eventId),
+    sanitizeFirestorePayload({
+      visibleToCourses: [],
+      visibleToDepartments: getNormalizedDepartments(audience.visibleToDepartments),
+      visibleToAudienceTags: getNormalizedCourses(audience.visibleToAudienceTags),
+      visibleToYears: getNormalizedYears(audience.visibleToYears),
+      visibleToSections: getNormalizedSections(audience.visibleToSections),
+    })
+  );
+};
+
 export const updateEventDetails = async (
   eventId: string,
   details: Pick<Event, 'title' | 'description' | 'venueName'> & Partial<Pick<Event, 'venueAddress'>>
@@ -525,6 +566,9 @@ export const updateEvent = async (
     | 'allowedRadius'
     | 'visibleToCourses'
     | 'visibleToDepartments'
+    | 'visibleToAudienceTags'
+    | 'visibleToYears'
+    | 'visibleToSections'
     | 'coverImageUrl'
     | 'eventType'
   >

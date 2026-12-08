@@ -8,6 +8,7 @@ import { format } from 'date-fns';
 import Card from '../../components/Card';
 import ComPdfViewerModal from '../../components/ComPdfViewerModal';
 import CustomButton from '../../components/CustomButton';
+import EventAudienceModal from '../../components/EventAudienceModal';
 import SectionHeader from '../../components/SectionHeader';
 import { downloadBlob, downloadTextFile } from '../../utils/webDownload';
 import { useAuth } from '../../context/AuthContext';
@@ -32,7 +33,8 @@ import {
   getEventCertificates,
   isAttendanceEligibleForCertificate,
 } from '../../services/certificateService';
-import { getEventEvaluationSubmissions } from '../../services/eventEvaluationService';
+import { formatEventAudienceLabel } from '../../services/eventAudienceService';
+import { getEventEvaluationSubmissions, parseLikertScore } from '../../services/eventEvaluationService';
 import { getEventResponses, subscribeToEventResponses } from '../../services/eventResponseService';
 import { getEvent } from '../../services/eventService';
 import { checkDailyLimit } from '../../services/firebaseQuotaService';
@@ -73,6 +75,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
   const [deletingAttendanceId, setDeletingAttendanceId] = useState<string | null>(null);
   const [deletingCertificateId, setDeletingCertificateId] = useState<string | null>(null);
   const [viewerCertificate, setViewerCertificate] = useState<Certificate | null>(null);
+  const [audienceModalVisible, setAudienceModalVisible] = useState(false);
   const isExternalCertificates = event?.certificateMode === 'external';
   const certificateTemplateModeLabel = event?.certificateTemplateConfig?.backgroundImageUrl ? 'Upload Template' : 'In-App Template';
   const isAdminUser = isAdminRole(userProfile?.role);
@@ -632,6 +635,37 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
       }),
     [evaluationSubmissions]
   );
+  const likertRatingSummaries = useMemo(() => {
+    const groups = new Map<
+      string,
+      { targetName: string; question: string; total: number; count: number }
+    >();
+
+    evaluationSubmissions.forEach((submission) => {
+      submission.responses.forEach((response) => {
+        const score = parseLikertScore(response.answer || '');
+        if (score === null) {
+          return;
+        }
+
+        const key = `${submission.targetId}__${response.question}`;
+        const existing = groups.get(key) ?? {
+          targetName: submission.targetName || 'Evaluation',
+          question: response.question,
+          total: 0,
+          count: 0,
+        };
+        existing.total += score;
+        existing.count += 1;
+        groups.set(key, existing);
+      });
+    });
+
+    return Array.from(groups.values()).map((item) => ({
+      ...item,
+      average: (item.total / item.count).toFixed(2),
+    }));
+  }, [evaluationSubmissions]);
   const excuseForms = useMemo(
     () =>
       eventResponses
@@ -1049,12 +1083,19 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                 </Text>
               ) : null}
           </View>
+          <Text style={styles.progressText}>Audience: {formatEventAudienceLabel(event)}</Text>
           <View style={{ gap: spacing.sm }}>
             {canFullyManageEvent ? (
-              <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('CreateEvent', { eventId: event.id })}>
-                <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.primary} />
-                <Text style={styles.editButtonText}>Edit Full Event</Text>
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity style={styles.editButton} onPress={() => setAudienceModalVisible(true)}>
+                  <MaterialCommunityIcons name="account-group-outline" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>Edit Audience (Year & Section)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('CreateEvent', { eventId: event.id })}>
+                  <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>Edit Full Event</Text>
+                </TouchableOpacity>
+              </>
             ) : null}
             {isAdminUser ? (
               <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('EventQr', { eventId: event.id })}>
@@ -1260,6 +1301,20 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                   </Text>
                   <Text style={styles.emptyCopy}>Tap an answer to reveal the attendee details inside that answer block.</Text>
                 </Card>
+                {likertRatingSummaries.length > 0 ? (
+                  <Card style={styles.evaluationSummaryCard}>
+                    <Text style={styles.emptyTitle}>Likert Scale Rating Averages</Text>
+                    {likertRatingSummaries.map((item) => (
+                      <View key={`${item.targetName}-${item.question}`} style={styles.evaluationAnswerCard}>
+                        <Text style={styles.evaluationFieldLabel}>{item.targetName}</Text>
+                        <Text style={styles.evaluationQuestion}>{item.question}</Text>
+                        <Text style={styles.evaluationAnswer}>
+                          {item.average} / 5.0 avg • {item.count} rating{item.count === 1 ? '' : 's'}
+                        </Text>
+                      </View>
+                    ))}
+                  </Card>
+                ) : null}
                 {evaluationSubmissions.map((submission) => (
                   <Card key={submission.id} style={styles.evaluationSubmissionCard}>
                     <View style={styles.evaluationSubmissionHeader}>
@@ -1482,6 +1537,14 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
       uri={viewerCertificate?.pdfUrl ?? null}
       title={`${viewerCertificate?.userName ?? 'Attendee'}â€™s certificate`}
       onClose={() => setViewerCertificate(null)}
+    />
+    <EventAudienceModal
+      visible={audienceModalVisible}
+      event={event}
+      onClose={() => setAudienceModalVisible(false)}
+      onSaved={(updates) => {
+        setEvent((current) => (current ? { ...current, ...updates } : current));
+      }}
     />
     <Modal visible={generating} transparent animationType="fade">
       <View style={styles.generationOverlay}>

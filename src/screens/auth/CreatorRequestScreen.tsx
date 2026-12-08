@@ -241,7 +241,6 @@ const CreatorRequestScreen: React.FC<Props> = ({ navigation }) => {
             'Faculty',
             'FACULTY-1',
             'Professor',
-            undefined,
             { sendVerificationEmail: false, accountMode: 'creator' }
           );
         } catch (error) {

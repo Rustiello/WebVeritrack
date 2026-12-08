@@ -25,6 +25,9 @@ export interface VeriTrackUser {
   creatorPlanStatus?: CreatorPlanStatus;
   creatorRequestedAt?: Date;
   freeElectiveVerificationStatus?: FreeElectiveVerificationStatus;
+  freeElectiveSection?: string;
+  freeElectiveYear?: string;
+  freeElectiveMasterListMatchedAt?: Date;
   comPdfUrl?: string;
   comPdfFileName?: string;
   comSubmittedAt?: Date;
@@ -90,7 +93,7 @@ export interface CertificateTemplateConfig {
   backgroundEnd: string;
 }
 
-export type RemoteFormQuestionType = 'text' | 'checkbox';
+export type RemoteFormQuestionType = 'text' | 'checkbox' | 'likert';
 export type CertificateEvaluationTiming = 'perSpeaker' | 'afterEvent' | 'both';
 export type EventCertificateEvaluationMode = 'speaker1' | 'speaker2' | 'speaker3' | 'speaker4' | 'afterEvent';
 
@@ -144,6 +147,8 @@ export interface Event {
   visibleToCourses: string[];
   visibleToDepartments: string[];
   visibleToAudienceTags?: string[];
+  visibleToYears?: string[];
+  visibleToSections?: string[];
   certificateMode?: 'app' | 'external';
   certificateTemplate?: CertificateTemplate;
   certificateTemplateConfig?: CertificateTemplateConfig;
@@ -254,6 +259,23 @@ export interface AnomalyReport {
   description: string;
   detectedAt: Date;
   severity: 'low' | 'medium' | 'high';
+}
+
+export interface FreeElectiveMasterListEntry {
+  email: string;
+  name: string;
+  year: string;
+  section: string;
+}
+
+export interface FreeElectiveMasterListConfig {
+  entries: FreeElectiveMasterListEntry[];
+  sections: string[];
+  years: string[];
+  fileName?: string;
+  uploadedAt?: Date;
+  uploadedBy?: string;
+  uploadedByName?: string;
 }
 
 export interface CreatorRequest {

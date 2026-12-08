@@ -6,12 +6,14 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { format } from 'date-fns';
 
 import Card from '../../components/Card';
+import EventAudienceModal from '../../components/EventAudienceModal';
 import TextField from '../../components/TextField';
 import SectionHeader from '../../components/SectionHeader';
 import { useAppTheme } from '../../context/ThemeContext';
 import { useOrganizerAccess } from '../../hooks/useOrganizerAccess';
 import { AdminStackParamList, Event } from '../../models/types';
 import {
+  formatEventAudienceLabel,
   FREE_ELECTIVE_AUDIENCE_LABEL,
   FREE_ELECTIVE_AUDIENCE_TAG,
   getNormalizedDepartments,
@@ -86,6 +88,7 @@ const AdminEventCenterScreen: React.FC = () => {
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [audienceEditingEvent, setAudienceEditingEvent] = useState<Event | null>(null);
 
   const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
@@ -339,14 +342,8 @@ const AdminEventCenterScreen: React.FC = () => {
   );
 
   const audienceLabel = (event: Event) => {
-    const departments = getEventDepartments(event, signupPolicy.departmentProgramOptions);
-    const audienceTags = getEventAudienceTags(event);
-    const labels = [
-      ...departments.map(getShortLabel),
-      ...(audienceTags.includes(FREE_ELECTIVE_AUDIENCE_TAG) ? [FREE_ELECTIVE_AUDIENCE_LABEL] : []),
-    ];
-
-    return labels.length ? `Audience: ${labels.join(', ')}` : 'All departments';
+    const formatted = formatEventAudienceLabel(event);
+    return formatted === 'All attendees' ? 'All attendees' : `Audience: ${formatted}`;
   };
 
   const handleToggleExpandedEvent = (eventId: string) => {
@@ -402,8 +399,9 @@ const AdminEventCenterScreen: React.FC = () => {
   }
 
   return (
-    <ScrollView
-      ref={scrollViewRef}
+    <>
+      <ScrollView
+        ref={scrollViewRef}
       style={styles.container}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
@@ -645,6 +643,13 @@ const AdminEventCenterScreen: React.FC = () => {
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.actionButton}
+                          onPress={() => setAudienceEditingEvent(event)}
+                        >
+                          <MaterialCommunityIcons name="account-group-outline" size={18} color={colors.secondary} />
+                          <Text style={[styles.actionText, { color: colors.secondary }]}>Audience</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.actionButton}
                           onPress={() => handleDeleteEvent(event)}
                           disabled={deletingEventId === event.id}
                           accessibilityRole="button"
@@ -666,6 +671,12 @@ const AdminEventCenterScreen: React.FC = () => {
         )}
       </View>
     </ScrollView>
+    <EventAudienceModal
+      visible={Boolean(audienceEditingEvent)}
+      event={audienceEditingEvent}
+      onClose={() => setAudienceEditingEvent(null)}
+    />
+    </>
   );
 };
 

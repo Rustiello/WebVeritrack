@@ -11,7 +11,6 @@ import { DEVELOPER_EMAIL, isAdminRole, UserRole, VeriTrackUser } from '../../mod
 import {
   deleteUserAndOwnedData,
   getAllUsers,
-  reviewFreeElectiveVerification,
   reviewOrganizerAccessRequest,
   setUserRole,
 } from '../../services/authService';
@@ -32,7 +31,7 @@ const AdminScreen: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [requestFilter, setRequestFilter] = useState<'all' | 'organizerRequests' | 'comRequests'>('all');
+  const [requestFilter, setRequestFilter] = useState<'all' | 'organizerRequests'>('all');
   const isExpectedAccessChangeError = (error: unknown) =>
     error instanceof Error && error.message === 'Your admin access changed, so the user list was closed.';
 
@@ -342,30 +341,6 @@ const AdminScreen: React.FC = () => {
     }
   };
 
-  const handleFreeElectiveReview = async (uid: string, status: 'approved' | 'rejected') => {
-    try {
-      setUpdatingUid(uid);
-      await reviewFreeElectiveVerification(uid, status);
-      await loadUsers();
-      Alert.alert(
-        status === 'approved' ? 'COM approved' : 'COM rejected',
-        status === 'approved'
-          ? 'This student is now included in the Free Elective audience.'
-          : 'This COM submission has been rejected.'
-      );
-    } catch (error) {
-      console.error(error);
-      Alert.alert(
-        'Update failed',
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : 'We could not review that COM submission right now.'
-      );
-    } finally {
-      setUpdatingUid(null);
-    }
-  };
-
   const handleToggleExpandedUser = (userId: string) => {
     setExpandedUserId((current) => {
       const nextExpandedUserId = current === userId ? null : userId;
@@ -397,10 +372,7 @@ const AdminScreen: React.FC = () => {
         || (requestFilter === 'organizerRequests'
           && user.role === 'attendee'
           && user.requestedOrganizerAccess
-          && user.organizerRequestStatus === 'pending')
-        || (requestFilter === 'comRequests'
-          && user.role === 'attendee'
-          && user.freeElectiveVerificationStatus === 'pending');
+          && user.organizerRequestStatus === 'pending');
 
       return matchesQuery && matchesRequestFilter;
     });
@@ -408,11 +380,6 @@ const AdminScreen: React.FC = () => {
 
   const pendingOrganizerRequestCount = useMemo(
     () => users.filter((user) => user.role === 'attendee' && user.requestedOrganizerAccess && user.organizerRequestStatus === 'pending').length,
-    [users]
-  );
-
-  const pendingComRequestCount = useMemo(
-    () => users.filter((user) => user.role === 'attendee' && user.freeElectiveVerificationStatus === 'pending').length,
     [users]
   );
 

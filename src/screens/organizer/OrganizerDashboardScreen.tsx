@@ -355,10 +355,10 @@ const OrganizerDashboardScreen: React.FC = () => {
 
           <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('FreeElectiveStudents')}>
             <View style={styles.quickActionIcon}>
-              <MaterialCommunityIcons name="file-document-check-outline" size={22} color={colors.text} />
+              <MaterialCommunityIcons name="file-delimited-outline" size={22} color={colors.text} />
             </View>
             <Text style={styles.actionTitle}>Free Elective Students</Text>
-            <Text style={styles.actionCopy}>Open the registered student list and review COM PDFs for Free Elective enrollment.</Text>
+            <Text style={styles.actionCopy}>Open the verified Free Elective student roster matched from the CSV master list.</Text>
           </TouchableOpacity>
 
           {isAdmin ? (

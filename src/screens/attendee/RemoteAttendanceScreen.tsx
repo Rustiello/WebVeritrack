@@ -7,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 
 import Card from '../../components/Card';
 import CustomButton from '../../components/CustomButton';
+import LikertScaleSelector from '../../components/LikertScaleSelector';
 import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
 import { AttendeeStackParamList, Event, RemoteFormQuestion } from '../../models/types';
@@ -316,6 +317,12 @@ const RemoteAttendanceScreen: React.FC<Props> = ({ route, navigation }) => {
                   <Text style={styles.checkboxLabel}>{option}</Text>
                 </View>
               ))
+            ) : question.type === 'likert' ? (
+              <LikertScaleSelector
+                options={question.options}
+                value={answers[question.id] ?? ''}
+                onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))}
+              />
             ) : (
               <TextInput
                 style={[styles.textInput, { minHeight: 96 }]}

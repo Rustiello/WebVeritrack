@@ -26,14 +26,13 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { deleteObject, ref } from 'firebase/storage';
-import { auth, db, functions, storage } from '../config/firebase';
+import { auth, db, functions } from '../config/firebase';
 import { AccountMode, DEVELOPER_EMAIL, isAdminRole, VeriTrackUser, UserRole } from '../models/types';
 import { getSignupPolicy, isEmailAllowedBySignupPolicy, normalizeAllowedEmailDomain } from './signupPolicyService';
 import { assertClientRateLimit } from './clientRateLimitService';
 import { sanitizeEmailAddress, sanitizePlainText, sanitizeSectionCode } from '../utils/inputSecurity';
 import { getOrCreateSessionDeviceId, getSessionDeviceLabel } from './deviceSessionService';
-import { ComSubmissionReviewFields, submitComPdfForFreeElectiveReview } from './comVerificationService';
+import { findFreeElectiveMasterListMatchForEmail } from './freeElectiveMasterListService';
 
 const getAuthContinueUrl = () =>
   typeof window !== 'undefined' && window.location?.origin
@@ -53,6 +52,8 @@ export const convertUserData = (data: any, fallbackUid?: string): VeriTrackUser 
   emailVerified: Boolean(data.emailVerified),
   adminOnboardingRequired: Boolean(data.adminOnboardingRequired),
   creatorRequestedAt: data.creatorRequestedAt?.toDate?.() ?? (data.creatorRequestedAt ? new Date(data.creatorRequestedAt) : undefined),
+  freeElectiveMasterListMatchedAt: data.freeElectiveMasterListMatchedAt?.toDate?.()
+    ?? (data.freeElectiveMasterListMatchedAt ? new Date(data.freeElectiveMasterListMatchedAt) : undefined),
   comSubmittedAt: data.comSubmittedAt?.toDate?.() ?? (data.comSubmittedAt ? new Date(data.comSubmittedAt) : undefined),
   comReviewedAt: data.comReviewedAt?.toDate?.() ?? (data.comReviewedAt ? new Date(data.comReviewedAt) : undefined),
   sessionBoundAt: data.sessionBoundAt?.toDate?.() ?? (data.sessionBoundAt ? new Date(data.sessionBoundAt) : undefined),
@@ -184,6 +185,12 @@ export const finalizeSignedInUserSession = async (user: User): Promise<VeriTrack
     effectiveRole = 'attendee';
   }
 
+  if (effectiveRole === 'attendee') {
+    await syncFreeElectiveStatusForUser(user.uid, user.email).catch((error) => {
+      console.warn('Could not sync Free Elective master list status during sign-in:', error);
+    });
+  }
+
   if (!shouldApplyAttendeeDeviceLock(signupPolicy, effectiveRole)) {
     return getUserData(user.uid);
   }
@@ -227,7 +234,6 @@ export const signUp = async (
   year: string,
   section: string,
   course: string,
-  comPdf?: { uri: string; name: string },
   options: SignUpOptions = {}
 ): Promise<User> => {
   const sanitizedEmail = sanitizeEmailAddress(email);
@@ -238,25 +244,10 @@ export const signUp = async (
   const sanitizedCourse = sanitizePlainText(course, { fieldName: 'Program / role', minLength: 1, maxLength: 120 });
   const userCredential = await createUserWithEmailAndPassword(auth, sanitizedEmail, password);
   const user = userCredential.user;
-  let comSubmissionFields: Partial<Pick<
-    VeriTrackUser,
-    | 'comPdfUrl'
-    | 'comPdfFileName'
-    | 'comSubmittedAt'
-    | 'freeElectiveVerificationStatus'
-    | 'comReviewedAt'
-    | 'comReviewedBy'
-    | 'comReviewedByName'
-  >> = {};
-
-  if (comPdf) {
-    const comFileName = sanitizePlainText(comPdf.name || 'certificate-of-matriculation.pdf', {
-      fieldName: 'COM file name',
-      minLength: 1,
-      maxLength: 160,
-    });
-    comSubmissionFields = await submitComPdfForFreeElectiveReview(user.uid, comPdf.uri, comFileName);
-  }
+  const masterListMatch =
+    (options.accountMode ?? 'attendee') === 'attendee'
+      ? await findFreeElectiveMasterListMatchForEmail(sanitizedEmail).catch(() => null)
+      : null;
 
   // Keep registration successful even if profile/firestore setup has a transient issue.
   try {
@@ -281,19 +272,12 @@ export const signUp = async (
     creatorPlanStatus: 'coming_soon',
     termsAcceptedAt: new Date(),
     termsVersion: '2026-12-03',
-    freeElectiveVerificationStatus: comSubmissionFields.freeElectiveVerificationStatus ?? 'not_submitted',
-    ...(comSubmissionFields.comPdfUrl
+    freeElectiveVerificationStatus: masterListMatch ? 'approved' : 'not_submitted',
+    ...(masterListMatch
       ? {
-          comPdfUrl: comSubmissionFields.comPdfUrl,
-          comPdfFileName: comSubmissionFields.comPdfFileName,
-          comSubmittedAt: comSubmissionFields.comSubmittedAt,
-          ...(comSubmissionFields.comReviewedAt
-            ? {
-                comReviewedAt: comSubmissionFields.comReviewedAt,
-                comReviewedBy: comSubmissionFields.comReviewedBy,
-                comReviewedByName: comSubmissionFields.comReviewedByName,
-              }
-            : {}),
+          freeElectiveSection: masterListMatch.section,
+          freeElectiveYear: masterListMatch.year || sanitizedYear,
+          freeElectiveMasterListMatchedAt: new Date(),
         }
       : {}),
     emailVerified: user.emailVerified,
@@ -303,7 +287,25 @@ export const signUp = async (
   try {
     await setDoc(doc(db, 'users', user.uid), userDoc);
   } catch (error) {
-    console.warn('User document creation failed after sign-up:', error);
+    if (
+      masterListMatch
+      && error instanceof FirebaseError
+      && error.code === 'permission-denied'
+    ) {
+      console.warn('Firestore rules blocked initial Free Elective match fields on signup; creating base user profile instead.', error);
+      const fallbackUserDoc: VeriTrackUser = {
+        ...userDoc,
+        freeElectiveVerificationStatus: 'not_submitted',
+      };
+      delete fallbackUserDoc.freeElectiveSection;
+      delete fallbackUserDoc.freeElectiveYear;
+      delete fallbackUserDoc.freeElectiveMasterListMatchedAt;
+      await setDoc(doc(db, 'users', user.uid), fallbackUserDoc).catch((fallbackError) => {
+        console.warn('Fallback user document creation failed after sign-up:', fallbackError);
+      });
+    } else {
+      console.warn('User document creation failed after sign-up:', error);
+    }
   }
 
   if (options.sendVerificationEmail !== false) {
@@ -325,51 +327,80 @@ export const signIn = async (email: string, password: string): Promise<User> => 
   return userCredential.user;
 };
 
-export const submitCurrentUserComForFreeElectiveReview = async (comPdf: { uri: string; name: string }): Promise<ComSubmissionReviewFields> => {
+export const syncFreeElectiveStatusForUser = async (
+  uid: string,
+  email?: string | null
+): Promise<void> => {
+  const existingProfile = await getUserData(uid);
+  if (!existingProfile || (existingProfile.role && existingProfile.role !== 'attendee')) {
+    return;
+  }
+
+  const targetEmail = (email ?? existingProfile.email)?.trim().toLowerCase();
+  if (!targetEmail) {
+    return;
+  }
+
+  const match = await findFreeElectiveMasterListMatchForEmail(targetEmail);
+  if (match) {
+    const needsUpdate =
+      existingProfile.freeElectiveVerificationStatus !== 'approved'
+      || (existingProfile.freeElectiveSection ?? '') !== match.section
+      || (existingProfile.freeElectiveYear ?? '') !== match.year;
+
+    if (needsUpdate) {
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          freeElectiveVerificationStatus: 'approved',
+          freeElectiveSection: match.section || deleteField(),
+          freeElectiveYear: match.year || deleteField(),
+          freeElectiveMasterListMatchedAt: serverTimestamp(),
+          comPdfUrl: deleteField(),
+          comPdfFileName: deleteField(),
+          comSubmittedAt: deleteField(),
+          comReviewedAt: deleteField(),
+          comReviewedBy: deleteField(),
+          comReviewedByName: deleteField(),
+        },
+        { merge: true }
+      );
+    }
+    return;
+  }
+
+  if (
+    existingProfile.freeElectiveVerificationStatus !== 'not_submitted'
+    || Boolean(existingProfile.freeElectiveSection)
+    || Boolean(existingProfile.freeElectiveYear)
+    || Boolean(existingProfile.comPdfUrl)
+  ) {
+    await setDoc(
+      doc(db, 'users', uid),
+      {
+        freeElectiveVerificationStatus: 'not_submitted',
+        freeElectiveSection: deleteField(),
+        freeElectiveYear: deleteField(),
+        freeElectiveMasterListMatchedAt: deleteField(),
+        comPdfUrl: deleteField(),
+        comPdfFileName: deleteField(),
+        comSubmittedAt: deleteField(),
+        comReviewedAt: deleteField(),
+        comReviewedBy: deleteField(),
+        comReviewedByName: deleteField(),
+      },
+      { merge: true }
+    );
+  }
+};
+
+export const syncCurrentUserFreeElectiveStatus = async (): Promise<VeriTrackUser | null> => {
   if (!auth.currentUser) {
     throw new Error('No authenticated user found.');
   }
 
-  const uid = auth.currentUser.uid;
-  const currentProfile = await getUserData(uid);
-
-  if (!currentProfile) {
-    throw new Error('Your profile could not be loaded. Please sign in again and retry.');
-  }
-
-  if (currentProfile.role !== 'attendee') {
-    throw new Error('Only attendee accounts can submit a COM for Free Elective review.');
-  }
-
-  if (
-    currentProfile.freeElectiveVerificationStatus === 'pending'
-    || currentProfile.freeElectiveVerificationStatus === 'approved'
-  ) {
-    throw new Error('Your COM is already under review or has been approved. You can upload another only if it is rejected.');
-  }
-
-  const sanitizedFileName = sanitizePlainText(comPdf.name || 'certificate-of-matriculation.pdf', {
-    fieldName: 'COM file name',
-    minLength: 1,
-    maxLength: 160,
-  });
-  const submissionFields = await submitComPdfForFreeElectiveReview(uid, comPdf.uri, sanitizedFileName);
-
-  try {
-    await setDoc(
-      doc(db, 'users', uid),
-      submissionFields,
-      { merge: true }
-    );
-  } catch (error) {
-    if (error instanceof FirebaseError && error.code === 'permission-denied') {
-      throw new Error('Your COM upload was blocked by Firestore rules. Publish the latest firestore.rules and try again.');
-    }
-
-    throw error;
-  }
-
-  return submissionFields;
+  await syncFreeElectiveStatusForUser(auth.currentUser.uid, auth.currentUser.email);
+  return await getUserDataFromServer(auth.currentUser.uid);
 };
 
 /**
@@ -619,7 +650,7 @@ export const subscribeToFreeElectiveStudents = (
 ) => onSnapshot(
   query(
     collection(db, 'users'),
-    where('freeElectiveVerificationStatus', 'in', ['pending', 'approved', 'rejected'])
+    where('freeElectiveVerificationStatus', '==', 'approved')
   ),
   (snapshot) => {
     const users = snapshot.docs
@@ -713,70 +744,6 @@ export const reviewOrganizerAccessRequest = async (
     }
 
     throw error;
-  }
-};
-
-export const reviewFreeElectiveVerification = async (
-  uid: string,
-  status: 'approved' | 'rejected'
-): Promise<void> => {
-  if (!auth.currentUser) {
-    throw new Error('Your reviewer session is no longer active. Please sign in again and retry.');
-  }
-
-  const reviewerProfile = await getUserData(auth.currentUser.uid);
-  const userRef = doc(db, 'users', uid);
-
-  try {
-    await setDoc(
-      userRef,
-      {
-        freeElectiveVerificationStatus: status,
-        comReviewedAt: serverTimestamp(),
-        comReviewedBy: auth.currentUser.uid,
-        comReviewedByName: reviewerProfile?.displayName ?? auth.currentUser.email ?? 'Admin',
-      },
-      { merge: true }
-    );
-  } catch (error) {
-    if (error instanceof FirebaseError && error.code === 'permission-denied') {
-      throw new Error('This COM review was blocked by Firestore rules. Publish the latest firestore.rules and try again.');
-    }
-
-    throw error;
-  }
-};
-
-export const deleteFreeElectiveComSubmission = async (user: Pick<VeriTrackUser, 'uid' | 'comPdfUrl'>): Promise<void> => {
-  if (!auth.currentUser) {
-    throw new Error('Your reviewer session is no longer active. Please sign in again and retry.');
-  }
-
-  // Remove the database record first so the request leaves every review queue
-  // immediately. A failed storage cleanup is safe to retry and does not expose it.
-  try {
-    await setDoc(doc(db, 'users', user.uid), {
-      freeElectiveVerificationStatus: 'not_submitted',
-      comPdfUrl: deleteField(),
-      comPdfFileName: deleteField(),
-      comSubmittedAt: deleteField(),
-      comReviewedAt: deleteField(),
-      comReviewedBy: deleteField(),
-      comReviewedByName: deleteField(),
-    }, { merge: true });
-  } catch (error) {
-    if (error instanceof FirebaseError && error.code === 'permission-denied') {
-      throw new Error('This COM deletion was blocked by Firestore rules. Publish the latest firestore.rules and try again.');
-    }
-    throw error;
-  }
-
-  if (user.comPdfUrl) {
-    try {
-      await deleteObject(ref(storage, user.comPdfUrl));
-    } catch (error) {
-      console.warn('COM file cleanup failed after the submission was removed.', error);
-    }
   }
 };
 

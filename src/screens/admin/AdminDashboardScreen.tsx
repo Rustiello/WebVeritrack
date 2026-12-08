@@ -25,6 +25,10 @@ import { useOrganizerAccess } from '../../hooks/useOrganizerAccess';
 import { AdminStackParamList, Event, isAdminRole, VeriTrackUser } from '../../models/types';
 import { subscribeToUsers } from '../../services/authService';
 import { subscribeToEvents } from '../../services/eventService';
+import {
+  DEFAULT_FREE_ELECTIVE_MASTER_LIST,
+  subscribeToFreeElectiveMasterList,
+} from '../../services/freeElectiveMasterListService';
 
 type NavProp = NativeStackNavigationProp<AdminStackParamList>;
 
@@ -36,6 +40,9 @@ const AdminDashboardScreen: React.FC = () => {
   const { width } = useWindowDimensions();
   const [events, setEvents] = useState<Event[]>([]);
   const [users, setUsers] = useState<VeriTrackUser[]>([]);
+  const [freeElectiveListCount, setFreeElectiveListCount] = useState(
+    DEFAULT_FREE_ELECTIVE_MASTER_LIST.entries.length
+  );
   const [loading, setLoading] = useState(true);
   const [userError, setUserError] = useState<string | null>(null);
   const [overviewExpanded, setOverviewExpanded] = useState(false);
@@ -248,6 +255,15 @@ const AdminDashboardScreen: React.FC = () => {
       finishLoadingIfReady();
     });
 
+    const unsubscribeMasterList = subscribeToFreeElectiveMasterList(
+      (config) => {
+        setFreeElectiveListCount(config.entries.length);
+      },
+      () => {
+        setFreeElectiveListCount(DEFAULT_FREE_ELECTIVE_MASTER_LIST.entries.length);
+      }
+    );
+
     const unsubscribeUsers = subscribeToUsers(
       (allUsers) => {
         if (!hasAccessRef.current) {
@@ -277,6 +293,7 @@ const AdminDashboardScreen: React.FC = () => {
 
     return () => {
       unsubscribeEvents();
+      unsubscribeMasterList();
       unsubscribeUsers();
     };
   }, [hasAccess]);
@@ -307,11 +324,11 @@ const AdminDashboardScreen: React.FC = () => {
         ],
       },
       {
-        title: 'Review queue',
-        copy: 'COM verification status.',
+        title: 'Free Elective CSV',
+        copy: 'Master list and matched accounts.',
         items: [
-          { label: 'Pending', value: counts.freeElectivePending, accentColor: colors.warning },
-          { label: 'Approved', value: counts.freeElectiveApproved, accentColor: colors.success },
+          { label: 'CSV entries', value: freeElectiveListCount, accentColor: colors.primary },
+          { label: 'Matched', value: counts.freeElectiveApproved, accentColor: colors.success },
         ],
       },
       {
@@ -434,9 +451,9 @@ const AdminDashboardScreen: React.FC = () => {
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('FreeElectiveStudents')}>
-            <MaterialCommunityIcons name="file-document-check-outline" size={24} color={colors.success} />
+            <MaterialCommunityIcons name="file-delimited-outline" size={24} color={colors.success} />
             <Text style={styles.actionTitle}>Free Elective Students</Text>
-            <Text style={styles.actionCopy}>Review COM PDFs and keep a verified list of registered Free Elective attendees.</Text>
+            <Text style={styles.actionCopy}>Upload the Free Elective CSV master list and review verified student sections.</Text>
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('AdminPasswordPolicy')}>
