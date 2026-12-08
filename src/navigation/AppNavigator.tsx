@@ -340,9 +340,7 @@ const AppNavigator: React.FC = () => {
   const authInitialRouteName: keyof AuthStackParamList =
     storedAccountMode === 'creator'
       ? (storedCreatorRequestCode ? 'CreatorRequestStatus' : 'CreatorRequest')
-      : storedAccountMode === 'attendee'
-        ? 'Login'
-        : 'Login';
+      : 'Login';
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>

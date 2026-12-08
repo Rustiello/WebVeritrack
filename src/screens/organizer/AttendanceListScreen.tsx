@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, Image, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { format } from 'date-fns';
@@ -7,25 +7,27 @@ import { format } from 'date-fns';
 import Card from '../../components/Card';
 import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
-import { Attendance, Event, EventResponse, OrganizerStackParamList, VeriTrackUser } from '../../models/types';
-import { getUsersData } from '../../services/authService';
+import { Attendance, Event, EventResponse, isAdminRole, OrganizerStackParamList, VeriTrackUser } from '../../models/types';
+import { getAllUsers, getUsersData } from '../../services/authService';
 import { getEventAttendance, updateAttendanceReviewStatus } from '../../services/attendanceService';
+import {
+  AttendanceListFilterKey,
+  AttendanceListRow,
+  buildAttendanceCsvFromRows,
+  buildCombinedAttendanceRows,
+  getAttendanceRowSections,
+  getAttendanceRowUserId,
+  isEventFreeElectiveTargeted,
+  UNASSIGNED_SECTION_KEY,
+} from '../../services/attendanceCsvService';
+import { PROFESSOR_EMAIL_REGEX, sendCsvCopyToProfessor } from '../../services/csvEmailService';
+import { getNormalizedSections } from '../../services/eventAudienceService';
 import { getEventResponses } from '../../services/eventResponseService';
 import { getEvent } from '../../services/eventService';
-import { checkDailyLimit } from '../../services/firebaseQuotaService';
 import { downloadTextFile } from '../../utils/webDownload';
 
 type Props = NativeStackScreenProps<OrganizerStackParamList, 'AttendanceList'>;
-type FilterKey = 'all' | 'on-site' | 'remote' | 'excuse';
-type AttendanceListRow =
-  | { id: string; kind: 'attendance'; attendance: Attendance }
-  | {
-      id: string;
-      kind: 'excuse';
-      response: EventResponse;
-      attendeeName: string;
-      attendeeEmail: string;
-    };
+type FilterKey = AttendanceListFilterKey;
 
 const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
   const { colors, radius, spacing, typography, mode } = useAppTheme();
@@ -35,8 +37,14 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
   const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [eventResponses, setEventResponses] = useState<EventResponse[]>([]);
   const [attendeeProfiles, setAttendeeProfiles] = useState<Record<string, VeriTrackUser>>({});
+  const [allAttendees, setAllAttendees] = useState<VeriTrackUser[]>([]);
+  const [professorOptions, setProfessorOptions] = useState<VeriTrackUser[]>([]);
+  const [recipientProfessorEmail, setRecipientProfessorEmail] = useState('');
+  const [recipientProfessorName, setRecipientProfessorName] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [selectedSection, setSelectedSection] = useState<string>('all');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
@@ -76,6 +84,20 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
     subtitle: { ...typography.body, color: 'rgba(255,255,255,0.84)' },
     controls: { padding: spacing.lg, gap: spacing.md },
     filterRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+    sectionFilterGroup: { gap: spacing.xs },
+    sectionFilterLabel: { ...typography.caption, color: colors.textMuted, fontWeight: '700' },
+    sectionChip: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: spacing.xs,
+      paddingHorizontal: spacing.md,
+      alignItems: 'center',
+    },
+    sectionChipActive: { backgroundColor: colors.secondary, borderColor: colors.secondary },
+    sectionChipText: { ...typography.caption, color: colors.textMuted, fontWeight: '700' },
+    sectionChipTextActive: { color: '#fff' },
     filterChip: {
       flexGrow: 1,
       backgroundColor: colors.surface,
@@ -89,6 +111,7 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
     filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
     filterChipText: { ...typography.label, color: colors.textMuted },
     filterChipTextActive: { color: '#fff' },
+    exportRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     exportButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -101,7 +124,30 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
     },
+    exportButtonPrimary: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
     exportButtonText: { ...typography.label, color: colors.primary },
+    exportButtonPrimaryText: { ...typography.label, color: '#fff' },
+    recipientCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.md,
+      gap: spacing.xs,
+    },
+    recipientInput: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      backgroundColor: colors.background,
+      color: colors.text,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      ...typography.body,
+    },
     listContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing['3xl'] },
     personCard: { gap: spacing.sm },
     personHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md },
@@ -120,6 +166,8 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
     groupChipText: { color: colors.primary },
     excuseChip: { backgroundColor: mode === 'dark' ? 'rgba(168,85,247,0.2)' : '#F3E8FF' },
     excuseChipText: { color: '#7C3AED' },
+    absentChip: { backgroundColor: mode === 'dark' ? 'rgba(239,68,68,0.18)' : '#FEE2E2' },
+    absentChipText: { color: colors.error },
     swipeActionApprove: {
       justifyContent: 'center',
       alignItems: 'flex-start',
@@ -146,57 +194,98 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
 
   useEffect(() => {
     void (async () => {
-      const [eventData, attendanceData, responseData] = await Promise.all([
+      const [eventData, attendanceData, responseData, directoryUsers] = await Promise.all([
         getEvent(eventId),
         getEventAttendance(eventId),
         getEventResponses(eventId),
+        getAllUsers().catch(() => [] as VeriTrackUser[]),
       ]);
       setEvent(eventData);
       setAttendance(attendanceData);
       const excuseResponses = responseData.filter((item) => item.status === 'declined' && Boolean(item.excuseNote?.trim()));
       setEventResponses(excuseResponses);
-      setAttendeeProfiles(
-        await getUsersData([
+      setAllAttendees(directoryUsers.filter((user) => user.role === 'attendee'));
+      const eligibleProfessors = directoryUsers
+        .filter((user) => isAdminRole(user.role) || user.role === 'organizer')
+        .sort((a, b) => (a.displayName || a.email).localeCompare(b.displayName || b.email));
+      setProfessorOptions(eligibleProfessors);
+
+      const profileMap = directoryUsers.reduce<Record<string, VeriTrackUser>>((acc, user) => {
+        acc[user.uid] = user;
+        return acc;
+      }, {});
+      const organizerProfile = eventData?.organizerId ? profileMap[eventData.organizerId] : undefined;
+      setRecipientProfessorEmail(eventData?.professorEmail || organizerProfile?.email || '');
+      setRecipientProfessorName(eventData?.professorName || organizerProfile?.displayName || eventData?.organizerName || '');
+      const missingUserIds = Array.from(
+        new Set([
           ...attendanceData.map((item) => item.userId),
           ...excuseResponses.map((item) => item.userId),
         ])
-      );
+      ).filter((uid) => uid && !profileMap[uid]);
+      const extraProfiles = missingUserIds.length > 0 ? await getUsersData(missingUserIds) : {};
+      setAttendeeProfiles({ ...profileMap, ...extraProfiles });
     })();
   }, [eventId]);
 
-  const rows = useMemo<AttendanceListRow[]>(() => {
-    const attendanceRows: AttendanceListRow[] = attendance.map((item) => ({
-      id: item.id,
-      kind: 'attendance',
-      attendance: item,
-    }));
-    const excuseRows: AttendanceListRow[] = eventResponses.map((item) => ({
-      id: `excuse-${item.id}`,
-      kind: 'excuse',
-      response: item,
-      attendeeName: attendeeProfiles[item.userId]?.displayName ?? 'Unknown attendee',
-      attendeeEmail: attendeeProfiles[item.userId]?.email ?? 'No email on record',
-    }));
+  const rows = useMemo<AttendanceListRow[]>(
+    () =>
+      buildCombinedAttendanceRows({
+        event,
+        attendance,
+        excuseResponses: eventResponses,
+        attendeeProfiles,
+        allAttendees,
+      }),
+    [allAttendees, attendance, attendeeProfiles, event, eventResponses]
+  );
 
-    return [...attendanceRows, ...excuseRows].sort((a, b) => {
-      const aTime = a.kind === 'attendance'
-        ? a.attendance.scannedAt.getTime()
-        : (a.response.excuseSubmittedAt ?? a.response.updatedAt).getTime();
-      const bTime = b.kind === 'attendance'
-        ? b.attendance.scannedAt.getTime()
-        : (b.response.excuseSubmittedAt ?? b.response.updatedAt).getTime();
-      return bTime - aTime;
-    });
-  }, [attendance, attendeeProfiles, eventResponses]);
+  const getRowUserId = getAttendanceRowUserId;
+  const isFreeElectiveEvent = isEventFreeElectiveTargeted(event);
+
+  const getRowSections = (item: AttendanceListRow) =>
+    getAttendanceRowSections(item, attendeeProfiles, isFreeElectiveEvent);
+
+  const sectionOptions = useMemo(
+    () =>
+      getNormalizedSections([
+        ...(event?.visibleToSections ?? []),
+        ...rows.flatMap((item) => getAttendanceRowSections(item, attendeeProfiles, isFreeElectiveEvent)),
+      ]),
+    [attendeeProfiles, event?.visibleToSections, isFreeElectiveEvent, rows]
+  );
+
+  const hasUnassignedSectionRows = useMemo(
+    () => rows.some((item) => getAttendanceRowSections(item, attendeeProfiles, isFreeElectiveEvent).length === 0),
+    [attendeeProfiles, isFreeElectiveEvent, rows]
+  );
 
   const filteredRows = useMemo(() => {
-    if (filter === 'all') return rows;
-    if (filter === 'excuse') {
-      return rows.filter((item) => item.kind === 'excuse');
-    }
+    return rows.filter((item) => {
+      const matchesType =
+        filter === 'all'
+        || (filter === 'excuse'
+          ? item.kind === 'excuse'
+          : filter === 'absent'
+            ? item.kind === 'absent'
+            : item.kind === 'attendance' && item.attendance.type === filter);
 
-    return rows.filter((item) => item.kind === 'attendance' && item.attendance.type === filter);
-  }, [filter, rows]);
+      if (!matchesType) {
+        return false;
+      }
+
+      if (selectedSection === 'all') {
+        return true;
+      }
+
+      const rowSections = getRowSections(item);
+      if (selectedSection === UNASSIGNED_SECTION_KEY) {
+        return rowSections.length === 0;
+      }
+
+      return rowSections.includes(selectedSection);
+    });
+  }, [attendeeProfiles, filter, isFreeElectiveEvent, rows, selectedSection]);
 
   const handleReviewUpdate = async (record: Attendance, status: 'approved' | 'rejected') => {
     if (!userProfile?.uid) {
@@ -216,49 +305,78 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
     }
   };
 
-  const exportCsv = async () => {
-    if (!rows.length) {
-      Alert.alert('Nothing to export', 'There are no attendance or excuse records for this event yet.');
-      return;
-    }
-
-    const quota = await checkDailyLimit('report_export', 3);
-    if (!quota.allowed) {
-      Alert.alert('Export unavailable', 'Daily report/export limit reached. Please try again after the Firebase daily quota resets.');
-      return;
-    }
-
-    const header = 'Name,Email,Record Type,Attendance Type,Checkpoint,Recorded At,Sync Status,Photo URL,Excuse Reason';
-    const csvRows = rows.map((item) => {
-      const values = item.kind === 'attendance'
-        ? [
-            item.attendance.userName,
-            item.attendance.userEmail,
-            'attendance',
-            item.attendance.type,
-            item.attendance.checkpointName ?? 'General',
-            format(item.attendance.scannedAt, 'yyyy-MM-dd HH:mm:ss'),
-            item.attendance.syncStatus ?? 'synced',
-            item.attendance.photoProofUrl ?? '',
-            '',
-          ]
-        : [
-            item.attendeeName,
-            item.attendeeEmail,
-            'excuse-form',
-            'declined',
-            'N/A',
-            format(item.response.excuseSubmittedAt ?? item.response.updatedAt, 'yyyy-MM-dd HH:mm:ss'),
-            'n/a',
-            item.response.excusePhotoUrl ?? '',
-            item.response.excuseNote ?? '',
-          ];
-
-      return values.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',');
+  const buildAttendanceCsvPayload = () =>
+    buildAttendanceCsvFromRows({
+      eventId,
+      rows: filteredRows,
+      attendeeProfiles,
+      selectedSection,
     });
 
-    const csv = ['\ufeff' + header, ...csvRows].join('\n');
-    downloadTextFile(`veritrack-attendance-${eventId}.csv`, csv, 'text/csv;charset=utf-8');
+  const exportCsv = async () => {
+    if (!filteredRows.length) {
+      Alert.alert(
+        'Nothing to export',
+        selectedSection === 'all'
+          ? 'There are no attendance or excuse records for this event yet.'
+          : `There are no matching attendance or excuse records for section ${selectedSection === '__unassigned__' ? 'Unassigned' : selectedSection}.`
+      );
+      return;
+    }
+
+    const { fileName, csv } = buildAttendanceCsvPayload();
+    downloadTextFile(fileName, csv, 'text/csv;charset=utf-8');
+  };
+
+  const sendCsvToProfessor = async () => {
+    if (!filteredRows.length) {
+      Alert.alert(
+        'Nothing to export',
+        selectedSection === 'all'
+          ? 'There are no attendance, excuse, or absent records for this event yet.'
+          : `There are no matching records for section ${selectedSection === '__unassigned__' ? 'Unassigned' : selectedSection}.`
+      );
+      return;
+    }
+
+    const targetEmail = recipientProfessorEmail.trim().toLowerCase();
+    if (!targetEmail || !PROFESSOR_EMAIL_REGEX.test(targetEmail)) {
+      Alert.alert('Professor email required', 'Enter or select a valid professor email before sending the CSV copy.');
+      return;
+    }
+
+    try {
+      setSendingEmail(true);
+      const { fileName, csv, summaryLines } = buildAttendanceCsvPayload();
+      const result = await sendCsvCopyToProfessor({
+        fileName,
+        csvContent: csv,
+        professorEmail: targetEmail,
+        professorName: recipientProfessorName,
+        eventTitle: event?.title ?? 'VeriTrack Event',
+        reportTitle: selectedSection === 'all'
+          ? 'Attendance Results'
+          : `Attendance Results (${selectedSection === '__unassigned__' ? 'No Section' : selectedSection})`,
+        summaryLines,
+      });
+
+      Alert.alert(
+        result.deliveryMethod === 'cloud-function' ? 'CSV emailed to professor' : 'CSV downloaded for email',
+        result.deliveryMethod === 'cloud-function'
+          ? `Exported ${fileName} and sent a copy to ${result.recipientEmail}.`
+          : `Downloaded ${fileName} and opened your email app addressed to ${result.recipientEmail}. Attach the downloaded CSV file and press Send.`
+      );
+    } catch (error) {
+      console.error(error);
+      Alert.alert(
+        'Unable to send CSV',
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Could not prepare the professor email right now.'
+      );
+    } finally {
+      setSendingEmail(false);
+    }
   };
 
   return (
@@ -270,12 +388,12 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
         </TouchableOpacity>
         <Text style={styles.eyebrow}>Attendance List</Text>
         <Text style={styles.title}>{event?.title ?? 'Event attendance'}</Text>
-        <Text style={styles.subtitle}>On-site scans, remote requests, and proof photos all appear here.</Text>
+        <Text style={styles.subtitle}>Present scans, remote requests, excuse forms, and absent target-audience students all appear here.</Text>
       </View>
 
       <View style={styles.controls}>
         <View style={styles.filterRow}>
-          {(['all', 'on-site', 'remote', 'excuse'] as FilterKey[]).map((key) => (
+          {(['all', 'on-site', 'remote', 'excuse', 'absent'] as FilterKey[]).map((key) => (
             <TouchableOpacity key={key} style={[styles.filterChip, filter === key && styles.filterChipActive]} onPress={() => setFilter(key)}>
               <Text style={[styles.filterChipText, filter === key && styles.filterChipTextActive]}>
                 {key === 'all'
@@ -284,16 +402,112 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
                     ? 'On-Site'
                     : key === 'remote'
                       ? 'Remote'
-                      : 'Excuse'}
+                      : key === 'excuse'
+                        ? 'Excuse'
+                        : 'Absent'}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        <TouchableOpacity style={styles.exportButton} onPress={exportCsv}>
-          <MaterialCommunityIcons name="download-outline" size={18} color={colors.primary} />
-          <Text style={styles.exportButtonText}>Export CSV</Text>
-        </TouchableOpacity>
+        {(sectionOptions.length > 0 || hasUnassignedSectionRows) ? (
+          <View style={styles.sectionFilterGroup}>
+            <Text style={styles.sectionFilterLabel}>Filter by Section (also applies to CSV export)</Text>
+            <View style={styles.filterRow}>
+              <TouchableOpacity
+                style={[styles.sectionChip, selectedSection === 'all' && styles.sectionChipActive]}
+                onPress={() => setSelectedSection('all')}
+              >
+                <Text style={[styles.sectionChipText, selectedSection === 'all' && styles.sectionChipTextActive]}>
+                  All Sections
+                </Text>
+              </TouchableOpacity>
+              {sectionOptions.map((section) => {
+                const isActive = selectedSection === section;
+                return (
+                  <TouchableOpacity
+                    key={section}
+                    style={[styles.sectionChip, isActive && styles.sectionChipActive]}
+                    onPress={() => setSelectedSection(section)}
+                  >
+                    <Text style={[styles.sectionChipText, isActive && styles.sectionChipTextActive]}>
+                      {section}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              {hasUnassignedSectionRows ? (
+                <TouchableOpacity
+                  style={[styles.sectionChip, selectedSection === '__unassigned__' && styles.sectionChipActive]}
+                  onPress={() => setSelectedSection('__unassigned__')}
+                >
+                  <Text style={[styles.sectionChipText, selectedSection === '__unassigned__' && styles.sectionChipTextActive]}>
+                    No Section
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.recipientCard}>
+          <Text style={styles.sectionFilterLabel}>Professor CSV Recipient</Text>
+          {professorOptions.length > 0 ? (
+            <View style={styles.filterRow}>
+              {professorOptions.map((professor) => {
+                const isSelected =
+                  recipientProfessorEmail.trim().toLowerCase() === professor.email.trim().toLowerCase();
+                return (
+                  <TouchableOpacity
+                    key={professor.uid}
+                    style={[styles.sectionChip, isSelected && styles.sectionChipActive]}
+                    onPress={() => {
+                      setRecipientProfessorEmail(professor.email);
+                      setRecipientProfessorName(professor.displayName || professor.email);
+                    }}
+                  >
+                    <Text style={[styles.sectionChipText, isSelected && styles.sectionChipTextActive]}>
+                      {professor.displayName || professor.email}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+          <TextInput
+            style={styles.recipientInput}
+            placeholder="professor@neu.edu.ph"
+            placeholderTextColor={colors.textMuted}
+            value={recipientProfessorEmail}
+            onChangeText={setRecipientProfessorEmail}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+          />
+        </View>
+
+        <View style={styles.exportRow}>
+          <TouchableOpacity style={styles.exportButton} onPress={exportCsv}>
+            <MaterialCommunityIcons name="download-outline" size={18} color={colors.primary} />
+            <Text style={styles.exportButtonText}>
+              {selectedSection === 'all'
+                ? 'Export CSV (All Sections)'
+                : selectedSection === '__unassigned__'
+                  ? 'Export CSV (No Section)'
+                  : `Export CSV (${selectedSection})`}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.exportButton, styles.exportButtonPrimary]}
+            onPress={() => void sendCsvToProfessor()}
+            disabled={sendingEmail}
+          >
+            <MaterialCommunityIcons name="email-fast-outline" size={18} color="#fff" />
+            <Text style={styles.exportButtonPrimaryText}>
+              {sendingEmail ? 'Preparing...' : 'Send CSV to Professor'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -304,16 +518,42 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
             <Card style={styles.personCard}>
               <View style={styles.personHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.personName}>{item.kind === 'attendance' ? item.attendance.userName : item.attendeeName}</Text>
-                  <Text style={styles.personMeta}>
-                    {item.kind === 'attendance' ? (item.attendance.userEmail || 'No email on record') : item.attendeeEmail}
+                  <Text style={styles.personName}>
+                    {item.kind === 'attendance'
+                      ? item.attendance.userName
+                      : item.kind === 'excuse'
+                        ? item.attendeeName
+                        : item.attendee.displayName || 'Unknown attendee'}
                   </Text>
+                  <Text style={styles.personMeta}>
+                    {item.kind === 'attendance'
+                      ? (item.attendance.userEmail || 'No email on record')
+                      : item.kind === 'excuse'
+                        ? item.attendeeEmail
+                        : (item.attendee.email || 'No email on record')}
+                  </Text>
+                  {(() => {
+                    const profile = item.kind === 'absent' ? item.attendee : attendeeProfiles[getRowUserId(item)];
+                    const metaParts = [
+                      profile?.freeElectiveYear || profile?.year,
+                      profile?.freeElectiveSection
+                        ? `Free Elective: ${profile.freeElectiveSection}`
+                        : profile?.section
+                          ? `Section: ${profile.section}`
+                          : undefined,
+                    ].filter(Boolean);
+
+                    return metaParts.length > 0 ? (
+                      <Text style={styles.personMeta}>{metaParts.join(' • ')}</Text>
+                    ) : null;
+                  })()}
                 </View>
                 <View
                   style={[
                     styles.typeChip,
                     item.kind === 'attendance' && item.attendance.type === 'remote' && styles.remoteChip,
                     item.kind === 'excuse' && styles.excuseChip,
+                    item.kind === 'absent' && styles.absentChip,
                   ]}
                 >
                   <Text
@@ -321,9 +561,14 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
                       styles.typeChipText,
                       item.kind === 'attendance' && item.attendance.type === 'remote' && styles.remoteChipText,
                       item.kind === 'excuse' && styles.excuseChipText,
+                      item.kind === 'absent' && styles.absentChipText,
                     ]}
                   >
-                    {item.kind === 'attendance' ? item.attendance.type.toUpperCase() : 'EXCUSE'}
+                    {item.kind === 'attendance'
+                      ? item.attendance.type.toUpperCase()
+                      : item.kind === 'excuse'
+                        ? 'EXCUSE'
+                        : 'ABSENT'}
                   </Text>
                 </View>
               </View>
@@ -367,7 +612,7 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
                     </View>
                   ) : null}
                 </>
-              ) : (
+              ) : item.kind === 'excuse' ? (
                 <>
                   <Text style={styles.personMeta}>
                     Submitted excuse form {format(item.response.excuseSubmittedAt ?? item.response.updatedAt, 'PPP p')}
@@ -379,6 +624,10 @@ const AttendanceListScreen: React.FC<Props> = ({ route, navigation }) => {
                     </TouchableOpacity>
                   ) : null}
                 </>
+              ) : (
+                <Text style={styles.personMeta}>
+                  Eligible attendee with no attendance scan or excuse submission for this event.
+                </Text>
               )}
             </Card>
         )}

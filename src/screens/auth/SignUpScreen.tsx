@@ -28,7 +28,6 @@ import {
 } from '../../services/signupPolicyService';
 import { checkEmailExists, signUp } from '../../services/authService';
 import { findFreeElectiveMasterListMatchForEmail } from '../../services/freeElectiveMasterListService';
-import { setStoredAccountMode } from '../../services/preAuthOnboardingService';
 import { sanitizeSectionCode } from '../../utils/inputSecurity';
 import { PasswordRequirementsConfig, validatePassword } from '../../utils/passwordValidation';
 import { useResponsiveLayout } from '../../utils/responsive';
@@ -41,7 +40,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const { mode, colors, radius, spacing, typography } = useAppTheme();
   const { isWide, isCompact } = useResponsiveLayout();
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
-  const [isProfessor, setIsProfessor] = useState<boolean | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [department, setDepartment] = useState('');
@@ -227,41 +225,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
     },
     stepChipTitleActive: {
       color: colors.primary,
-    },
-    professorQuestion: {
-      marginBottom: spacing.lg,
-      gap: spacing.sm,
-    },
-    professorQuestionTitle: {
-      ...typography.bodyStrong,
-    },
-    professorQuestionCopy: {
-      ...typography.caption,
-      color: colors.textMuted,
-    },
-    professorOptions: {
-      flexDirection: 'row',
-      gap: spacing.sm,
-    },
-    professorOption: {
-      flex: 1,
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.surfaceMuted,
-      padding: spacing.md,
-      gap: spacing.xs,
-    },
-    professorOptionSelected: {
-      borderColor: colors.primary,
-      backgroundColor: colors.primarySoft,
-    },
-    professorOptionLabel: {
-      ...typography.bodyStrong,
-    },
-    professorOptionCopy: {
-      ...typography.caption,
-      color: colors.textMuted,
     },
     emailHint: {
       ...typography.caption,
@@ -620,11 +583,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
     const normalizedEmail = email.trim().toLowerCase();
     setFormError('');
 
-    if (isProfessor === null) {
-      setFormError('Please let us know whether you are a professor before continuing.');
-      return;
-    }
-
     if (!hasStepOneValues) {
       setFormError('Please fill in all required fields in step 1 before continuing.');
       return;
@@ -651,18 +609,6 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const handleBackToStepOne = () => {
     setFormError('');
     setCurrentStep(1);
-  };
-
-  const handleProfessorSelection = async () => {
-    setIsProfessor(true);
-    setFormError('');
-
-    try {
-      await setStoredAccountMode('creator');
-      navigation.reset({ index: 0, routes: [{ name: 'CreatorRequest' }] });
-    } catch {
-      setFormError('We could not start your professor access request. Please try again.');
-    }
   };
 
   return (
@@ -717,37 +663,9 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
 
           {currentStep === 1 ? (
             <>
-              <View style={styles.professorQuestion}>
-                <Text style={styles.professorQuestionTitle}>Are you a professor?</Text>
-                <Text style={styles.professorQuestionCopy}>
-                  Professors submit an admin-access request; everyone else creates an attendee account.
-                </Text>
-                <View style={styles.professorOptions}>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    style={[styles.professorOption, isProfessor === false && styles.professorOptionSelected]}
-                    onPress={() => {
-                      setIsProfessor(false);
-                      if (formError) setFormError('');
-                    }}
-                  >
-                    <Text style={styles.professorOptionLabel}>No</Text>
-                    <Text style={styles.professorOptionCopy}>Create an attendee account</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    style={[styles.professorOption, isProfessor === true && styles.professorOptionSelected]}
-                    onPress={() => void handleProfessorSelection()}
-                  >
-                    <Text style={styles.professorOptionLabel}>Yes</Text>
-                    <Text style={styles.professorOptionCopy}>Request professor admin access</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
               <TextField
                 label="Full Name"
-                placeholder="Dr. Juan dela Cruz"
+                placeholder="Juan dela Cruz"
                 value={displayName}
                 onChangeText={(value) => {
                   setDisplayName(value);

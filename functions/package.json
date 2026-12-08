@@ -1,0 +1,13 @@
+{
+  "name": "veritrack-functions",
+  "description": "Cloud Functions for VeriTrack CSV email delivery",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.2",
+    "nodemailer": "^6.10.0"
+  }
+}

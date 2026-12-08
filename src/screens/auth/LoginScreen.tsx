@@ -453,7 +453,7 @@ const LoginScreen: React.FC<Props> = ({ navigation }) => {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.signUpLink} onPress={() => navigation.navigate('SignUp')}>
+          <TouchableOpacity style={styles.signUpLink} onPress={() => navigation.navigate('UseMode')}>
             <Text style={styles.signUpText}>
               Don&apos;t have an account? <Text style={styles.signUpHighlight}>Create one</Text>
             </Text>

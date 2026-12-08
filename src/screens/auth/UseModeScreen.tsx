@@ -110,17 +110,11 @@ const UseModeScreen: React.FC<Props> = ({ navigation }) => {
 
       if (mode === 'attendee') {
         await clearStoredCreatorRequestCode();
-        navigation.reset({
-          index: 0,
-          routes: [{ name: 'Login' }],
-        });
+        navigation.navigate('SignUp');
         return;
       }
 
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'CreatorRequest' }],
-      });
+      navigation.navigate('CreatorRequest');
     } finally {
       setLoadingMode(null);
     }
@@ -150,7 +144,7 @@ const UseModeScreen: React.FC<Props> = ({ navigation }) => {
           <Text style={styles.optionTitle}>No, I am not a professor</Text>
           <MaterialCommunityIcons name="chevron-right" size={22} color={colors.textMuted} />
         </View>
-        <Text style={styles.optionCopy}>Continue to sign in or create your attendee account to view events, scan attendance, and collect certificates.</Text>
+        <Text style={styles.optionCopy}>Create your attendee account to view events, scan attendance, and collect certificates.</Text>
       </TouchableOpacity>
 
       <TouchableOpacity activeOpacity={0.9} style={styles.optionCard} onPress={() => void handleContinue('creator')}>
@@ -168,7 +162,11 @@ const UseModeScreen: React.FC<Props> = ({ navigation }) => {
         <Text style={styles.optionCopy}>Request admin access. Your request status will stay on this device while it is reviewed.</Text>
       </TouchableOpacity>
 
-      <CustomButton title="Continue to sign in" onPress={() => void handleContinue('attendee')} />
+      <CustomButton
+        title="Back to sign in"
+        variant="secondary"
+        onPress={() => navigation.navigate('Login')}
+      />
       <Text style={styles.footer}>Professor admin-access requests are reviewed manually before activation.</Text>
       </View>
     </ScrollView>

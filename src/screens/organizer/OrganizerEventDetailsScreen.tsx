@@ -11,11 +11,16 @@ import CustomButton from '../../components/CustomButton';
 import EventAudienceModal from '../../components/EventAudienceModal';
 import SectionHeader from '../../components/SectionHeader';
 import { downloadBlob, downloadTextFile } from '../../utils/webDownload';
+import { sendCsvCopyToProfessor } from '../../services/csvEmailService';
 import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
 import { useOrganizerAccess } from '../../hooks/useOrganizerAccess';
 import { Attendance, Certificate, Event, EventEvaluationSubmission, EventResponse, isAdminRole, OrganizerStackParamList, VeriTrackUser } from '../../models/types';
-import { getUsersData } from '../../services/authService';
+import { getAllUsers, getUsersData } from '../../services/authService';
+import {
+  buildAttendanceCsvFromRows,
+  buildCombinedAttendanceRows,
+} from '../../services/attendanceCsvService';
 import {
   deleteAttendanceRecord,
   getEventAttendance,
@@ -37,7 +42,6 @@ import { formatEventAudienceLabel } from '../../services/eventAudienceService';
 import { getEventEvaluationSubmissions, parseLikertScore } from '../../services/eventEvaluationService';
 import { getEventResponses, subscribeToEventResponses } from '../../services/eventResponseService';
 import { getEvent } from '../../services/eventService';
-import { checkDailyLimit } from '../../services/firebaseQuotaService';
 
 type Props = NativeStackScreenProps<OrganizerStackParamList, 'OrganizerEventDetails'>;
 type TabKey = 'attendance' | 'evaluations' | 'certificates';
@@ -55,6 +59,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
   const [evaluationSubmissions, setEvaluationSubmissions] = useState<EventEvaluationSubmission[]>([]);
   const [expandedEvaluationAnswerKey, setExpandedEvaluationAnswerKey] = useState<string | null>(null);
   const [attendeeProfiles, setAttendeeProfiles] = useState<Record<string, VeriTrackUser>>({});
+  const [sendingAttendanceCsv, setSendingAttendanceCsv] = useState(false);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('attendance');
@@ -372,7 +377,13 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
     excuseReason: { ...typography.body, color: colors.text },
     excuseActionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     editCard: { gap: spacing.sm },
-    editHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md },
+    editHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+    },
     editButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -784,6 +795,41 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
 
   const escapeCsvValue = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
+  const buildEvaluationCsvPayload = () => {
+    const header = [
+      'Attendee Name',
+      'Attendee Email',
+      'Target Type',
+      'Evaluation Name',
+      'Submitted At',
+      'Submission ID',
+      'Question',
+      'Answer',
+    ]
+      .map(escapeCsvValue)
+      .join(',');
+
+    const csvRows = evaluationExportRows.map((row) =>
+      [
+        row.attendeeName,
+        row.attendeeEmail,
+        row.targetType,
+        row.targetName,
+        row.submittedAt,
+        row.submissionId,
+        row.question,
+        row.answer,
+      ]
+        .map(escapeCsvValue)
+        .join(',')
+    );
+
+    return {
+      fileName: `veritrack-evaluations-${event?.id ?? eventId}.csv`,
+      csv: ['\ufeff' + header, ...csvRows].join('\n'),
+    };
+  };
+
   const handleExportEvaluationResponses = async () => {
     if (!event) {
       Alert.alert('Event unavailable', 'The event details could not be loaded.');
@@ -796,45 +842,122 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
     }
 
     try {
-      const quota = await checkDailyLimit('report_export', 3);
-      if (!quota.allowed) {
-        Alert.alert('Export unavailable', 'Daily report/export limit reached. Please try again after the Firebase daily quota resets.');
-        return;
-      }
-
-      const header = [
-        'Attendee Name',
-        'Attendee Email',
-        'Target Type',
-        'Evaluation Name',
-        'Submitted At',
-        'Submission ID',
-        'Question',
-        'Answer',
-      ]
-        .map(escapeCsvValue)
-        .join(',');
-
-      const csvRows = evaluationExportRows.map((row) =>
-        [
-          row.attendeeName,
-          row.attendeeEmail,
-          row.targetType,
-          row.targetName,
-          row.submittedAt,
-          row.submissionId,
-          row.question,
-          row.answer,
-        ]
-          .map(escapeCsvValue)
-          .join(',')
-      );
-
-      const csv = ['\ufeff' + header, ...csvRows].join('\n');
-      downloadTextFile(`veritrack-evaluations-${event.id}.csv`, csv, 'text/csv;charset=utf-8');
+      const { fileName, csv } = buildEvaluationCsvPayload();
+      downloadTextFile(fileName, csv, 'text/csv;charset=utf-8');
     } catch (error) {
       console.error(error);
       Alert.alert('Export failed', 'We could not export the evaluation answers right now.');
+    }
+  };
+
+  const handleSendAttendanceCsvToProfessor = async () => {
+    if (!event) {
+      Alert.alert('Event unavailable', 'The event details could not be loaded.');
+      return;
+    }
+
+    try {
+      setSendingAttendanceCsv(true);
+      const directoryUsers = await getAllUsers().catch(() => Object.values(attendeeProfiles));
+      const allAttendees = directoryUsers.filter((user) => user.role === 'attendee');
+      const directoryMap = directoryUsers.reduce<Record<string, VeriTrackUser>>((acc, user) => {
+        acc[user.uid] = user;
+        return acc;
+      }, {});
+      const mergedProfiles = { ...directoryMap, ...attendeeProfiles };
+      const excuseResponses = eventResponses.filter((item) => item.status === 'declined' && Boolean(item.excuseNote?.trim()));
+      const combinedRows = buildCombinedAttendanceRows({
+        event,
+        attendance,
+        excuseResponses,
+        attendeeProfiles: mergedProfiles,
+        allAttendees,
+      });
+
+      if (!combinedRows.length) {
+        Alert.alert('Nothing to export', 'There are no attendance, excuse, or absent records for this event yet.');
+        return;
+      }
+
+      const { fileName, csv, summaryLines } = buildAttendanceCsvFromRows({
+        eventId: event.id,
+        rows: combinedRows,
+        attendeeProfiles: mergedProfiles,
+      });
+      const targetEmail = event.professorEmail || mergedProfiles[event.organizerId]?.email || '';
+      const targetName = event.professorName || mergedProfiles[event.organizerId]?.displayName || event.organizerName;
+      const result = await sendCsvCopyToProfessor({
+        fileName,
+        csvContent: csv,
+        professorEmail: targetEmail,
+        professorName: targetName,
+        eventTitle: event.title,
+        reportTitle: 'Attendance Results',
+        summaryLines,
+      });
+
+      Alert.alert(
+        result.deliveryMethod === 'cloud-function' ? 'CSV emailed to professor' : 'CSV downloaded for email',
+        result.deliveryMethod === 'cloud-function'
+          ? `Exported ${fileName} and sent a copy to ${result.recipientEmail}.`
+          : `Downloaded ${fileName} and opened your email app addressed to ${result.recipientEmail}. Attach the downloaded CSV file and press Send.`
+      );
+    } catch (error) {
+      console.error(error);
+      Alert.alert(
+        'Unable to send CSV',
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Could not send the attendance CSV report right now.'
+      );
+    } finally {
+      setSendingAttendanceCsv(false);
+    }
+  };
+
+  const handleSendEvaluationCsvToProfessor = async () => {
+    if (!event) {
+      Alert.alert('Event unavailable', 'The event details could not be loaded.');
+      return;
+    }
+
+    if (!evaluationExportRows.length) {
+      Alert.alert('Nothing to export', 'There are no evaluation answers for this event yet.');
+      return;
+    }
+
+    const targetEmail = event.professorEmail || attendeeProfiles[event.organizerId]?.email || '';
+    const targetName = event.professorName || attendeeProfiles[event.organizerId]?.displayName || event.organizerName;
+
+    try {
+      const { fileName, csv } = buildEvaluationCsvPayload();
+      const result = await sendCsvCopyToProfessor({
+        fileName,
+        csvContent: csv,
+        professorEmail: targetEmail,
+        professorName: targetName,
+        eventTitle: event.title,
+        reportTitle: 'Evaluation Results',
+        summaryLines: [
+          `Total Submissions: ${evaluationSubmissions.length}`,
+          `Total Response Rows: ${evaluationExportRows.length}`,
+        ],
+      });
+
+      Alert.alert(
+        result.deliveryMethod === 'cloud-function' ? 'CSV emailed to professor' : 'CSV downloaded for email',
+        result.deliveryMethod === 'cloud-function'
+          ? `Exported ${fileName} and sent a copy to ${result.recipientEmail}.`
+          : `Downloaded ${fileName} and opened your email app addressed to ${result.recipientEmail}. Attach the downloaded CSV file and press Send.`
+      );
+    } catch (error) {
+      console.error(error);
+      Alert.alert(
+        'Unable to send CSV',
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Could not send the evaluation CSV copy right now.'
+      );
     }
   };
 
@@ -1070,7 +1193,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
 
         <Card style={styles.editCard}>
           <View style={styles.editHeader}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 240, gap: spacing.xs }}>
               <Text style={styles.emptyTitle}>Event details</Text>
               <Text style={styles.emptyCopy}>
                 {canFullyManageEvent
@@ -1082,28 +1205,34 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                   Admin exception: you can also open the certificate template editor and event QR from this screen even when the event belongs to another organizer.
                 </Text>
               ) : null}
-          </View>
-          <Text style={styles.progressText}>Audience: {formatEventAudienceLabel(event)}</Text>
-          <View style={{ gap: spacing.sm }}>
-            {canFullyManageEvent ? (
-              <>
-                <TouchableOpacity style={styles.editButton} onPress={() => setAudienceModalVisible(true)}>
-                  <MaterialCommunityIcons name="account-group-outline" size={18} color={colors.primary} />
-                  <Text style={styles.editButtonText}>Edit Audience (Year & Section)</Text>
+              <Text style={styles.progressText}>
+                Audience: {formatEventAudienceLabel(event).replace(/^Audience:\s*/i, '')}
+              </Text>
+              <Text style={styles.progressText}>
+                Professor CSV Recipient: {event.professorName || event.organizerName}{' '}
+                ({event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Not set — edit event'})
+              </Text>
+            </View>
+            <View style={{ gap: spacing.sm }}>
+              {canFullyManageEvent ? (
+                <>
+                  <TouchableOpacity style={styles.editButton} onPress={() => setAudienceModalVisible(true)}>
+                    <MaterialCommunityIcons name="account-group-outline" size={18} color={colors.primary} />
+                    <Text style={styles.editButtonText}>Edit Audience (Year & Section)</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('CreateEvent', { eventId: event.id })}>
+                    <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.primary} />
+                    <Text style={styles.editButtonText}>Edit Full Event</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+              {isAdminUser ? (
+                <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('EventQr', { eventId: event.id })}>
+                  <MaterialCommunityIcons name="qrcode" size={18} color={colors.primary} />
+                  <Text style={styles.editButtonText}>Show Event QR</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('CreateEvent', { eventId: event.id })}>
-                  <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.primary} />
-                  <Text style={styles.editButtonText}>Edit Full Event</Text>
-                </TouchableOpacity>
-              </>
-            ) : null}
-            {isAdminUser ? (
-              <TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('EventQr', { eventId: event.id })}>
-                <MaterialCommunityIcons name="qrcode" size={18} color={colors.primary} />
-                <Text style={styles.editButtonText}>Show Event QR</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+              ) : null}
+            </View>
           </View>
         </Card>
 
@@ -1136,6 +1265,27 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
         {activeTab === 'attendance' ? (
           <View style={styles.section}>
             <SectionHeader title="Attendance Overview" actionLabel="Export CSV" onPressAction={() => navigation.navigate('AttendanceList', { eventId: event.id })} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              <TouchableOpacity
+                style={styles.editButton}
+                onPress={() => void handleSendAttendanceCsvToProfessor()}
+                disabled={sendingAttendanceCsv}
+              >
+                <MaterialCommunityIcons name="email-fast-outline" size={18} color={colors.primary} />
+                <Text style={styles.editButtonText}>
+                  {sendingAttendanceCsv
+                    ? 'Preparing CSV...'
+                    : `Send Attendance CSV to Professor (${event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Select in Edit Event'})`}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.editButton}
+                onPress={() => navigation.navigate('AttendanceList', { eventId: event.id })}
+              >
+                <MaterialCommunityIcons name="filter-variant" size={18} color={colors.primary} />
+                <Text style={styles.editButtonText}>Filter by Section / View Absent</Text>
+              </TouchableOpacity>
+            </View>
             {pendingRemoteAttendance.length > 0 ? (
               <Card style={styles.reviewCard}>
                 <View style={styles.reviewTitleRow}>
@@ -1285,6 +1435,17 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
         ) : activeTab === 'evaluations' ? (
           <View style={styles.section}>
             <SectionHeader title="Evaluation Answers" actionLabel="Export CSV" onPressAction={() => void handleExportEvaluationResponses()} />
+            {evaluationSubmissions.length > 0 ? (
+              <TouchableOpacity
+                style={styles.editButton}
+                onPress={() => void handleSendEvaluationCsvToProfessor()}
+              >
+                <MaterialCommunityIcons name="email-fast-outline" size={18} color={colors.primary} />
+                <Text style={styles.editButtonText}>
+                  Send Evaluation CSV to Professor ({event.professorEmail || attendeeProfiles[event.organizerId]?.email || 'Select in Edit Event'})
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             {evaluationSubmissions.length === 0 ? (
               <Card style={styles.evaluationSummaryCard}>
                 <Text style={styles.emptyTitle}>No evaluation answers yet</Text>

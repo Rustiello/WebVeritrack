@@ -69,21 +69,9 @@ const eventMatchesDepartment = (event: Event, department?: string | null) => {
 const getAudienceDepartmentForUser = (userProfile: VeriTrackUser | null) =>
   userProfile?.department?.trim() || getDepartmentForCourse(userProfile?.course) || null;
 
-export const canUserViewEvent = (event: Event, userProfile: VeriTrackUser | null) => {
+export const doesAttendeeMatchEventAudience = (event: Event, userProfile: VeriTrackUser | null) => {
   if (!userProfile) {
     return false;
-  }
-
-  if (isAdminRole(userProfile.role)) {
-    return true;
-  }
-
-  if (userProfile.role === 'organizer' && event.organizerId === userProfile.uid) {
-    return true;
-  }
-
-  if (event.status === 'completed') {
-    return true;
   }
 
   const allowedDepartments = getNormalizedDepartments(event.visibleToDepartments ?? []);
@@ -139,6 +127,26 @@ export const canUserViewEvent = (event: Event, userProfile: VeriTrackUser | null
   }
 
   return true;
+};
+
+export const canUserViewEvent = (event: Event, userProfile: VeriTrackUser | null) => {
+  if (!userProfile) {
+    return false;
+  }
+
+  if (isAdminRole(userProfile.role)) {
+    return true;
+  }
+
+  if (userProfile.role === 'organizer' && event.organizerId === userProfile.uid) {
+    return true;
+  }
+
+  if (event.status === 'completed') {
+    return true;
+  }
+
+  return doesAttendeeMatchEventAudience(event, userProfile);
 };
 
 export const canOrganizerAccessEvent = (event: Event, userProfile: VeriTrackUser | null) => {

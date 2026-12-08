@@ -1,5 +1,8 @@
 # Dependencies
 node_modules/
+functions/node_modules/
+functions/.env
+functions/.env.*
 
 # Expo & Web Build Output
 .expo/

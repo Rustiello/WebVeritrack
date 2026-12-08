@@ -342,7 +342,7 @@ const AdminEventCenterScreen: React.FC = () => {
   );
 
   const audienceLabel = (event: Event) => {
-    const formatted = formatEventAudienceLabel(event);
+    const formatted = formatEventAudienceLabel(event).replace(/^Audience:\s*/i, '');
     return formatted === 'All attendees' ? 'All attendees' : `Audience: ${formatted}`;
   };
 

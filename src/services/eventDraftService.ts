@@ -28,6 +28,9 @@ export type CreateEventDraftForm = {
   requireSpeakerEvaluations: boolean;
   endingEvaluationEnabled: boolean;
   endingEvaluationRequired: boolean;
+  professorId?: string;
+  professorName?: string;
+  professorEmail?: string;
 };
 
 export type CreateEventDraft = {

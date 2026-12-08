@@ -19,8 +19,11 @@ import {
   EventCertificateEvaluationMode,
   RemoteFormQuestion,
   RemoteFormQuestionType,
+  VeriTrackUser,
   isAdminRole,
 } from '../../models/types';
+import { getAllUsers } from '../../services/authService';
+import { PROFESSOR_EMAIL_REGEX } from '../../services/csvEmailService';
 import {
   DEFAULT_LIKERT_OPTIONS,
   LIKERT_AGREEMENT_OPTIONS,
@@ -261,6 +264,9 @@ const buildDefaultForm = (): EventFormState => ({
   requireSpeakerEvaluations: false,
   endingEvaluationEnabled: false,
   endingEvaluationRequired: false,
+  professorId: '',
+  professorName: '',
+  professorEmail: '',
 });
 
 const shouldPersistDraft = ({
@@ -389,6 +395,7 @@ const CreateEventScreen: React.FC = () => {
   const [signupPolicyYears, setSignupPolicyYears] = useState<string[]>(DEFAULT_SIGNUP_POLICY.levelOptions);
   const [masterListYears, setMasterListYears] = useState<string[]>(DEFAULT_FREE_ELECTIVE_MASTER_LIST.years);
   const [masterListSections, setMasterListSections] = useState<string[]>(DEFAULT_FREE_ELECTIVE_MASTER_LIST.sections);
+  const [professorOptions, setProfessorOptions] = useState<VeriTrackUser[]>([]);
   const useFullscreenAndroidMapModal = false;
   const [form, setForm] = useState<EventFormState>(defaultForm);
   // The Android Maps key is consumed when the native app is built; Expo does
@@ -459,6 +466,29 @@ const CreateEventScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void getAllUsers()
+      .then((users) => {
+        if (!active) {
+          return;
+        }
+        const eligible = users
+          .filter((item) => isAdminRole(item.role) || item.role === 'organizer')
+          .sort((a, b) => (a.displayName || a.email).localeCompare(b.displayName || b.email));
+        setProfessorOptions(eligible);
+      })
+      .catch(() => {
+        if (active) {
+          setProfessorOptions([]);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const load = async () => {
       if (!userProfile?.uid) {
         setInitializing(false);
@@ -479,6 +509,9 @@ const CreateEventScreen: React.FC = () => {
               ...draft.form,
               eventType: 'seminar',
               certificateEvaluationTiming: draft.form.certificateEvaluationTiming ?? draft.certificateEvaluationTiming ?? 'afterEvent',
+              professorId: draft.form.professorId || userProfile.uid,
+              professorName: draft.form.professorName || userProfile.displayName,
+              professorEmail: draft.form.professorEmail || userProfile.email,
             });
             setCertificateTemplate(draft.certificateTemplate);
             setSelectedDepartments(draft.selectedDepartments);
@@ -491,7 +524,12 @@ const CreateEventScreen: React.FC = () => {
             setDraftRestoredAt(draft.updatedAt);
             setDraftStatus('saved');
           } else {
-            setForm(defaultForm);
+            setForm({
+              ...defaultForm,
+              professorId: userProfile.uid,
+              professorName: userProfile.displayName,
+              professorEmail: userProfile.email,
+            });
             setCertificateTemplate('classic');
             setSelectedDepartments([]);
             setSelectedAudienceTags([]);
@@ -535,6 +573,9 @@ const CreateEventScreen: React.FC = () => {
           requireSpeakerEvaluations: false,
           endingEvaluationEnabled: false,
           endingEvaluationRequired: false,
+          professorId: event.professorId ?? '',
+          professorName: event.professorName ?? '',
+          professorEmail: event.professorEmail ?? '',
         });
         setCertificateTemplate(event.certificateTemplate ?? 'classic');
         setSelectedDepartments(event.visibleToDepartments ?? []);
@@ -1231,6 +1272,11 @@ const CreateEventScreen: React.FC = () => {
       }
     }
 
+    const trimmedProfessorEmail = (form.professorEmail ?? '').trim();
+    if (!trimmedProfessorEmail || !PROFESSOR_EMAIL_REGEX.test(trimmedProfessorEmail)) {
+      return 'Select a professor or enter a valid professor email where CSV results should be sent.';
+    }
+
     return '';
   };
 
@@ -1258,6 +1304,9 @@ const CreateEventScreen: React.FC = () => {
         organizerName: userProfile!.displayName,
         creatorId: userProfile!.uid,
         creatorName: userProfile!.displayName,
+        professorId: form.professorId?.trim() || undefined,
+        professorName: form.professorName?.trim() || undefined,
+        professorEmail: form.professorEmail?.trim().toLowerCase() || undefined,
         organizerCourse: userProfile!.course?.trim() || undefined,
         visibleToCourses: [],
         visibleToDepartments: getNormalizedDepartments(selectedDepartments),
@@ -1595,6 +1644,62 @@ const CreateEventScreen: React.FC = () => {
           <CustomButton title="Pick on Map" variant="secondary" onPress={openMapPicker} />
           <CustomButton title="Use Current Location" variant="secondary" onPress={() => void useCurrentLocation()} />
         </View>
+      </Card>
+
+      <Card>
+        <Text style={styles.sectionTitle}>Professor CSV Recipient</Text>
+        <Text style={styles.sectionCopy}>
+          Select the professor who will receive exported attendance and evaluation CSV results for this event.
+        </Text>
+        {professorOptions.length > 0 ? (
+          <View style={[styles.chipRow, { marginBottom: spacing.md }]}>
+            {professorOptions.map((professor) => {
+              const isSelected =
+                form.professorId === professor.uid
+                || (Boolean(form.professorEmail?.trim())
+                  && form.professorEmail?.trim().toLowerCase() === professor.email.trim().toLowerCase());
+              return (
+                <TouchableOpacity
+                  key={professor.uid}
+                  style={[styles.chip, isSelected && styles.chipActive]}
+                  onPress={() =>
+                    setForm((current) => ({
+                      ...current,
+                      professorId: professor.uid,
+                      professorName: professor.displayName || professor.email,
+                      professorEmail: professor.email,
+                    }))
+                  }
+                >
+                  <Text style={[styles.chipText, isSelected && styles.chipTextActive]}>
+                    {professor.displayName ? `${professor.displayName} (${professor.email})` : professor.email}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+        <TextField
+          label="Professor Name"
+          value={form.professorName ?? ''}
+          placeholder="Juan dela Cruz"
+          onChangeText={(value) => updateForm('professorName', value)}
+        />
+        <TextField
+          label="Professor Email *"
+          value={form.professorEmail ?? ''}
+          placeholder="professor@neu.edu.ph"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={(value) =>
+            setForm((current) => ({
+              ...current,
+              professorId: '',
+              professorEmail: value,
+            }))
+          }
+        />
       </Card>
 
       <Card>

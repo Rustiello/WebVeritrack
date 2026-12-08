@@ -32,6 +32,7 @@ import {
 } from './eventAudienceService';
 import { subscribeToSharedFirestoreListener } from './sharedFirestoreListener';
 import {
+  sanitizeEmailAddress,
   sanitizeFiniteNumber,
   sanitizeOptionalPlainText,
   sanitizePlainText,
@@ -275,6 +276,11 @@ const normalizeEventInput = (eventData: Partial<Event>) => ({
   }),
   organizerName: sanitizePlainText(eventData.organizerName, { fieldName: 'Organizer name', minLength: 2, maxLength: 80 }),
   organizerCourse: sanitizeOptionalPlainText(eventData.organizerCourse, { fieldName: 'Organizer course', maxLength: 120 }) || null,
+  professorId: sanitizeOptionalPlainText(eventData.professorId, { fieldName: 'Professor ID', maxLength: 128 }) || null,
+  professorName: sanitizeOptionalPlainText(eventData.professorName, { fieldName: 'Professor name', maxLength: 80 }) || null,
+  professorEmail: eventData.professorEmail?.trim()
+    ? sanitizeEmailAddress(eventData.professorEmail)
+    : null,
   venueName: sanitizePlainText(eventData.venueName, { fieldName: 'Venue name', minLength: 2, maxLength: 120 }),
   venueAddress: sanitizeOptionalPlainText(eventData.venueAddress, {
     fieldName: 'Venue address',
@@ -569,6 +575,9 @@ export const updateEvent = async (
     | 'visibleToAudienceTags'
     | 'visibleToYears'
     | 'visibleToSections'
+    | 'professorId'
+    | 'professorName'
+    | 'professorEmail'
     | 'coverImageUrl'
     | 'eventType'
   >

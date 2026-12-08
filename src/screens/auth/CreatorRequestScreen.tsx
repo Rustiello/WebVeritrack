@@ -303,13 +303,13 @@ const CreatorRequestScreen: React.FC<Props> = ({ navigation }) => {
     }
 
     const routeNames = navigation.getState()?.routeNames ?? [];
-    if (routeNames.includes('SignUp')) {
+    if (routeNames.includes('UseMode')) {
       try {
         // Do not reopen the creator request when the app is relaunched after
-        // the user has deliberately returned to the normal account form.
+        // the user has deliberately returned to the start screen.
         await clearStoredAccountMode();
       } finally {
-        navigation.reset({ index: 0, routes: [{ name: 'SignUp' }] });
+        navigation.reset({ index: 0, routes: [{ name: 'UseMode' }] });
       }
       return;
     }

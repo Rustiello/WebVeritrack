@@ -143,6 +143,9 @@ export interface Event {
   organizerName: string;
   creatorId?: string;
   creatorName?: string;
+  professorId?: string;
+  professorName?: string;
+  professorEmail?: string;
   organizerCourse?: string;
   visibleToCourses: string[];
   visibleToDepartments: string[];
