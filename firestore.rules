@@ -1,0 +1,880 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return isSignedIn() ? currentUserDoc().data.role : null;
+    }
+
+    function currentUserCourse() {
+      return isSignedIn() && ('course' in currentUserDoc().data)
+        ? currentUserDoc().data.course
+        : null;
+    }
+
+    function currentUserDepartment() {
+      return isSignedIn() && ('department' in currentUserDoc().data)
+        ? currentUserDoc().data.department
+        : null;
+    }
+
+    function currentUserYear() {
+      return isSignedIn() && ('year' in currentUserDoc().data)
+        ? currentUserDoc().data.year
+        : null;
+    }
+
+    function currentUserSection() {
+      return isSignedIn() && ('section' in currentUserDoc().data)
+        ? currentUserDoc().data.section
+        : null;
+    }
+
+    function currentUserFreeElectiveApproved() {
+      return isSignedIn()
+        && ('freeElectiveVerificationStatus' in currentUserDoc().data)
+        && currentUserDoc().data.freeElectiveVerificationStatus == 'approved';
+    }
+
+    function currentUserFreeElectiveYear() {
+      return isSignedIn() && ('freeElectiveYear' in currentUserDoc().data)
+        ? currentUserDoc().data.freeElectiveYear
+        : null;
+    }
+
+    function currentUserFreeElectiveSection() {
+      return isSignedIn() && ('freeElectiveSection' in currentUserDoc().data)
+        ? currentUserDoc().data.freeElectiveSection
+        : null;
+    }
+
+    function isAdmin() {
+      return currentUserRole() == 'admin' || isDeveloper();
+    }
+
+    function isDeveloper() {
+      return currentUserRole() == 'dev'
+        && currentUserDoc().data.email == 'rustieangelo.sumalbag@neu.edu.ph';
+    }
+
+    function isOrganizer() {
+      return currentUserRole() == 'organizer';
+    }
+
+    function isOrganizerLevel() {
+      return isOrganizer() || isAdmin();
+    }
+
+    function isOwnUser(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function freeElectiveMasterListDoc() {
+      return get(/databases/$(database)/documents/appSettings/freeElectiveMasterList);
+    }
+
+    function isEmailApprovedInFreeElectiveMasterList(email) {
+      return exists(/databases/$(database)/documents/appSettings/freeElectiveMasterList)
+        && email is string
+        && ('approvedEmails' in freeElectiveMasterListDoc().data)
+        && freeElectiveMasterListDoc().data.approvedEmails is list
+        && freeElectiveMasterListDoc().data.approvedEmails.hasAny([email.lower()]);
+    }
+
+    function hasNonEmptyListField(data, field) {
+      return (field in data) && data[field] is list && data[field].size() > 0;
+    }
+
+    function eventDoc(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId));
+    }
+
+    function eventExists(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId));
+    }
+
+    function eventMatchesGroupFilters(eventData) {
+      let hasGroupFilter =
+        hasNonEmptyListField(eventData, 'visibleToDepartments')
+        || hasNonEmptyListField(eventData, 'visibleToCourses')
+        || hasNonEmptyListField(eventData, 'visibleToAudienceTags');
+
+      return !hasGroupFilter
+        || (
+          hasNonEmptyListField(eventData, 'visibleToDepartments')
+          && eventData.visibleToDepartments.hasAny([currentUserDepartment()])
+        )
+        || (
+          hasNonEmptyListField(eventData, 'visibleToCourses')
+          && eventData.visibleToCourses.hasAny([currentUserCourse()])
+        )
+        || (
+          hasNonEmptyListField(eventData, 'visibleToAudienceTags')
+          && eventData.visibleToAudienceTags.hasAny(['free-elective'])
+          && currentUserFreeElectiveApproved()
+        );
+    }
+
+    function eventMatchesYearFilter(eventData) {
+      return !hasNonEmptyListField(eventData, 'visibleToYears')
+        || eventData.visibleToYears.hasAny([currentUserYear()])
+        || (
+          currentUserFreeElectiveApproved()
+          && currentUserFreeElectiveYear() != null
+          && eventData.visibleToYears.hasAny([currentUserFreeElectiveYear()])
+        );
+    }
+
+    function eventMatchesSectionFilter(eventData) {
+      let requiresFreeElective = hasNonEmptyListField(eventData, 'visibleToAudienceTags')
+        && eventData.visibleToAudienceTags.hasAny(['free-elective']);
+      let matchesDepartmentOrCourse =
+        (hasNonEmptyListField(eventData, 'visibleToDepartments') && eventData.visibleToDepartments.hasAny([currentUserDepartment()]))
+        || (hasNonEmptyListField(eventData, 'visibleToCourses') && eventData.visibleToCourses.hasAny([currentUserCourse()]));
+      let matchesFreeElectiveOnly = requiresFreeElective
+        && currentUserFreeElectiveApproved()
+        && currentUserFreeElectiveSection() != null
+        && !matchesDepartmentOrCourse;
+
+      return !hasNonEmptyListField(eventData, 'visibleToSections')
+        || (matchesFreeElectiveOnly && eventData.visibleToSections.hasAny([currentUserFreeElectiveSection()]))
+        || (!matchesFreeElectiveOnly && (
+          (currentUserFreeElectiveApproved() && currentUserFreeElectiveSection() != null && eventData.visibleToSections.hasAny([currentUserFreeElectiveSection()]))
+          || eventData.visibleToSections.hasAny([currentUserSection()])
+        ));
+    }
+
+    function eventVisibleToCurrentUser(eventData) {
+      return isAdmin()
+        || (isOrganizerLevel() && eventData.organizerId == request.auth.uid)
+        || (
+          eventMatchesGroupFilters(eventData)
+          && eventMatchesYearFilter(eventData)
+          && eventMatchesSectionFilter(eventData)
+        );
+    }
+
+    function organizerCanAccessEvent(eventData) {
+      return isAdmin()
+        || (isOrganizerLevel() && eventData.organizerId == request.auth.uid)
+        || (
+          isOrganizerLevel()
+          && !(('visibleToDepartments' in eventData) && eventData.visibleToDepartments.size() > 0)
+          && !(('visibleToCourses' in eventData) && eventData.visibleToCourses.size() > 0)
+        )
+        || (
+          isOrganizerLevel()
+          && ('visibleToDepartments' in eventData)
+          && eventData.visibleToDepartments.size() > 0
+          && eventData.visibleToDepartments.hasAny([currentUserDepartment()])
+        )
+        || (
+          isOrganizerLevel()
+          && ('visibleToCourses' in eventData)
+          && eventData.visibleToCourses.size() > 0
+          && eventData.visibleToCourses.hasAny([currentUserCourse()])
+        );
+    }
+
+    function canFullyManageEvent(eventData) {
+      return isAdmin()
+        || (isOrganizer() && eventData.organizerId == request.auth.uid);
+    }
+
+    function currentUserHasTripGroupForEvent(eventId) {
+      return exists(/databases/$(database)/documents/tripGroups/$(eventId + '_' + request.auth.uid));
+    }
+
+    function validBusMonitorTripGroupSelfUpdate() {
+      return request.auth.uid == resource.data.busMonitorUid
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.busMonitorUid == resource.data.busMonitorUid
+        && request.resource.data.busMonitorName == resource.data.busMonitorName
+        && request.resource.data.busId == resource.data.busId
+        && request.resource.data.busLabel == resource.data.busLabel
+        && request.resource.data.eventTitle == resource.data.eventTitle
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    function validAttendeeBusJoinUpdate() {
+      return request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.busMonitorUid == resource.data.busMonitorUid
+        && request.resource.data.busMonitorName == resource.data.busMonitorName
+        && request.resource.data.busId == resource.data.busId
+        && request.resource.data.busLabel == resource.data.busLabel
+        && request.resource.data.eventTitle == resource.data.eventTitle
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['attendeeUids', 'attendeeMembers', 'updatedAt'])
+        && request.resource.data.attendeeUids.hasAll(resource.data.attendeeUids)
+        && request.resource.data.attendeeUids.hasAny([request.auth.uid])
+        && request.resource.data.attendeeUids.size() <= resource.data.attendeeUids.size() + 1
+        && request.resource.data.attendeeMembers.size() <= resource.data.attendeeMembers.size() + 1;
+    }
+
+    function eventCompleted(eventData) {
+      return ('endDate' in eventData) && request.time > eventData.endDate;
+    }
+
+    function validEventResponsePayload(data) {
+      return data.status in ['going', 'declined']
+        && (
+          !('excuseNote' in data)
+          || data.excuseNote == null
+          || (data.excuseNote is string && data.excuseNote.size() <= 2000)
+        )
+        && (
+          !('excusePhotoUrl' in data)
+          || data.excusePhotoUrl == null
+          || data.excusePhotoUrl is string
+        )
+        && (
+          data.status == 'declined'
+          || !('excuseNote' in data)
+          || data.excuseNote == null
+        )
+        && (
+          data.status == 'declined'
+          || !('excusePhotoUrl' in data)
+          || data.excusePhotoUrl == null
+        );
+    }
+
+    function validEventEvaluationPayload(data) {
+      return data.eventId is string
+        && data.userId is string
+        && data.userName is string
+        && data.userEmail is string
+        && data.targetType in ['checkpoint', 'ending', 'evaluation']
+        && data.targetId is string
+        && data.targetName is string
+        && data.responses is list;
+    }
+
+    function tripGroupDoc(eventId, busMonitorUid) {
+      return get(/databases/$(database)/documents/tripGroups/$(eventId + '_' + busMonitorUid));
+    }
+
+    function busMonitorCanRecordStudent(eventId, attendeeUid) {
+      let tripGroupPath = /databases/$(database)/documents/tripGroups/$(eventId + '_' + request.auth.uid);
+      return exists(tripGroupPath)
+        && get(tripGroupPath).data.attendeeUids.hasAny([attendeeUid]);
+    }
+
+    function validBusMonitorRequestPayload(data) {
+      return data.eventId is string
+        && data.userId is string
+        && data.userName is string
+        && data.userEmail is string
+        && data.status in ['pending', 'approved', 'rejected', 'cancelled'];
+    }
+
+    function validTripGroupPayload(data) {
+      return data.busId is string
+        && data.busLabel is string
+        && data.eventId is string
+        && data.eventTitle is string
+        && data.busMonitorUid is string
+        && data.busMonitorName is string
+        && data.attendeeUids is list
+        && data.attendeeMembers is list;
+    }
+
+    function validMissingNoticePayload(data) {
+      return data.eventId is string
+        && data.userId is string
+        && data.userName is string
+        && data.userEmail is string
+        && data.message is string
+        && data.message.size() > 0
+        && data.message.size() <= 500
+        && data.status in ['open', 'resolved']
+        && (
+          !('resolvedBy' in data)
+          || data.resolvedBy == null
+          || data.resolvedBy is string
+        )
+        && (
+          !('resolvedByName' in data)
+          || data.resolvedByName == null
+          || data.resolvedByName is string
+        );
+    }
+
+    function validSupportMessageCreate(data) {
+      return data.userId is string
+        && data.userName is string
+        && data.userEmail is string
+        && data.message is string
+        && data.message.size() <= 2000
+        && (
+          data.message.size() > 0
+          || (
+            ('imageUrl' in data)
+            && data.imageUrl is string
+            && data.imageUrl.size() > 0
+          )
+        )
+        && data.status == 'open'
+        && (
+          !('imageUrl' in data)
+          || data.imageUrl == null
+          || data.imageUrl is string
+        )
+        && (
+          !('role' in data)
+          || data.role == null
+          || data.role is string
+        )
+        && (
+          !('appVersion' in data)
+          || data.appVersion == null
+          || data.appVersion is string
+        )
+        && (
+          !('platform' in data)
+          || data.platform == null
+          || data.platform is string
+        )
+        && (
+          !('resolvedAt' in data)
+          || data.resolvedAt == null
+        )
+        && (
+          !('resolvedBy' in data)
+          || data.resolvedBy == null
+        )
+        && (
+          !('resolvedByName' in data)
+          || data.resolvedByName == null
+        )
+        && (
+          !('adminNotes' in data)
+          || data.adminNotes == null
+          || data.adminNotes is string
+        );
+    }
+
+    function validSupportMessageAdminUpdate() {
+      return isAdmin()
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.userName == resource.data.userName
+        && request.resource.data.userEmail == resource.data.userEmail
+        && request.resource.data.message == resource.data.message
+        && request.resource.data.imageUrl == resource.data.imageUrl
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.appVersion == resource.data.appVersion
+        && request.resource.data.platform == resource.data.platform
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          'status',
+          'resolvedAt',
+          'resolvedBy',
+          'resolvedByName',
+          'adminNotes',
+          'updatedAt'
+        ])
+        && request.resource.data.status in ['open', 'resolved']
+        && (
+          (
+            request.resource.data.status == 'resolved'
+            && request.resource.data.resolvedAt is timestamp
+            && request.resource.data.resolvedBy is string
+            && request.resource.data.resolvedByName is string
+          )
+          || (
+            request.resource.data.status == 'open'
+            && request.resource.data.resolvedAt == null
+            && request.resource.data.resolvedBy == null
+            && request.resource.data.resolvedByName == null
+          )
+        )
+        && (
+          !('adminNotes' in request.resource.data)
+          || request.resource.data.adminNotes == null
+          || request.resource.data.adminNotes is string
+        );
+    }
+
+    function eventReadableByCurrentUser(eventData) {
+      return organizerCanAccessEvent(eventData)
+        || (
+          !isOrganizerLevel()
+          && eventCompleted(eventData)
+        )
+        || (
+          !isOrganizerLevel()
+          && eventMatchesGroupFilters(eventData)
+          && eventMatchesYearFilter(eventData)
+          && eventMatchesSectionFilter(eventData)
+        );
+    }
+
+    function canWriteEventCreate() {
+      return isOrganizerLevel()
+        && (
+          isAdmin()
+          || !('organizerId' in request.resource.data)
+          || request.resource.data.organizerId == request.auth.uid
+        );
+    }
+
+    function canWriteEventUpdate() {
+      return isOrganizerLevel()
+        && (
+          isAdmin()
+          || resource.data.organizerId == request.auth.uid
+        );
+    }
+
+    function rootAttendanceRecordId(eventId) {
+      return eventId + '_event-root_' + request.auth.uid;
+    }
+
+    function validCreatorRequestTextField(field, min, max) {
+      return field is string
+        && field.size() >= min
+        && field.size() <= max;
+    }
+
+    function validCreatorRequestCreate(data, requestCode) {
+      return data.requestCode == requestCode
+        && data.applicantUid == request.auth.uid
+        && validCreatorRequestTextField(data.fullName, 2, 80)
+        && validCreatorRequestTextField(data.email, 5, 254)
+        && data.email.matches('^[^@\\s]+@neu\\.edu\\.ph$')
+        && data.isProfessor == true
+        && validCreatorRequestTextField(data.organizationName, 2, 120)
+        && validCreatorRequestTextField(data.contactNumber, 7, 40)
+        && validCreatorRequestTextField(data.useCase, 10, 500)
+        && data.requestStatus == 'pending'
+        && data.paymentStatus == 'coming_soon';
+    }
+
+    function validCreatorRequestAdminUpdate() {
+      return request.resource.data.requestCode == resource.data.requestCode
+        && request.resource.data.applicantUid == resource.data.applicantUid
+        && request.resource.data.fullName == resource.data.fullName
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.organizationName == resource.data.organizationName
+        && request.resource.data.contactNumber == resource.data.contactNumber
+        && request.resource.data.useCase == resource.data.useCase
+        && request.resource.data.requestStatus in ['pending', 'approved', 'rejected']
+        && request.resource.data.paymentStatus in ['coming_soon', 'pending_payment', 'active'];
+    }
+
+    function validOwnFreeElectiveCreate(data) {
+      return !(('freeElectiveVerificationStatus' in data) && data.freeElectiveVerificationStatus == 'approved')
+        || isEmailApprovedInFreeElectiveMasterList(data.email);
+    }
+
+    function validOwnUserUpdate(userId) {
+      return isOwnUser(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.role == resource.data.role
+        && !request.resource.data.diff(resource.data).changedKeys().hasAny([
+          'freeElectiveVerificationStatus',
+          'freeElectiveSection',
+          'freeElectiveYear',
+          'freeElectiveMasterListMatchedAt',
+          'comPdfUrl',
+          'comPdfFileName',
+          'comSubmittedAt',
+          'comReviewedAt',
+          'comReviewedBy',
+          'comReviewedByName'
+        ]);
+    }
+
+    function validOwnFreeElectiveMasterListSyncUpdate(userId) {
+      return isOwnUser(userId)
+        && (!('role' in resource.data) || resource.data.role == null || resource.data.role == 'attendee')
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          'freeElectiveVerificationStatus',
+          'freeElectiveSection',
+          'freeElectiveYear',
+          'freeElectiveMasterListMatchedAt',
+          'comPdfUrl',
+          'comPdfFileName',
+          'comSubmittedAt',
+          'comReviewedAt',
+          'comReviewedBy',
+          'comReviewedByName'
+        ])
+        && (
+          request.resource.data.freeElectiveVerificationStatus == 'not_submitted'
+          || (
+            request.resource.data.freeElectiveVerificationStatus == 'approved'
+            && isEmailApprovedInFreeElectiveMasterList(resource.data.email)
+          )
+        );
+    }
+
+    function hasValidDeveloperRole(data) {
+      return data.role != 'dev'
+        || data.email == 'rustieangelo.sumalbag@neu.edu.ph';
+    }
+
+    function validDeveloperSelfActivation(userId) {
+      return isOwnUser(userId)
+        && request.auth.token.email == 'rustieangelo.sumalbag@neu.edu.ph'
+        && resource.data.email == 'rustieangelo.sumalbag@neu.edu.ph'
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == 'dev';
+    }
+
+    // Lets only the applicant named on an already approved request repair a
+    // missing role update. The request code lives on the user's own profile,
+    // while the request itself must name that same signed-in user.
+    function validApprovedAdminAccessActivation(userId) {
+      let requestCode = request.resource.data.adminAccessRequestCode;
+      let creatorRequest = get(/databases/$(database)/documents/creatorRequests/$(requestCode));
+
+      return isOwnUser(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.role == 'admin'
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          'role',
+          'adminAccessRequestStatus',
+          'adminOnboardingRequired',
+          'adminOnboardingCompletedAt'
+        ])
+        && request.resource.data.adminAccessRequestStatus == 'approved'
+        && requestCode is string
+        && creatorRequest.data.applicantUid == request.auth.uid
+        && creatorRequest.data.requestStatus == 'approved';
+    }
+
+    function validFreeElectiveSubmissionRemoval() {
+      return isOrganizerLevel()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          'freeElectiveVerificationStatus',
+          'freeElectiveSection',
+          'freeElectiveYear',
+          'freeElectiveMasterListMatchedAt',
+          'comPdfUrl',
+          'comPdfFileName',
+          'comSubmittedAt',
+          'comReviewedAt',
+          'comReviewedBy',
+          'comReviewedByName'
+        ])
+        && request.resource.data.freeElectiveVerificationStatus == 'not_submitted'
+        && !('comPdfUrl' in request.resource.data)
+        && !('comPdfFileName' in request.resource.data)
+        && !('comSubmittedAt' in request.resource.data)
+        && !('comReviewedAt' in request.resource.data)
+        && !('comReviewedBy' in request.resource.data)
+        && !('comReviewedByName' in request.resource.data);
+    }
+
+    function canIncrementEventAttendeeCount(eventId) {
+      let beforeCount = ('attendeeCount' in resource.data) ? resource.data.attendeeCount : 0;
+      let rootAttendancePath = /databases/$(database)/documents/attendance/$(rootAttendanceRecordId(eventId));
+
+      return isSignedIn()
+        && eventVisibleToCurrentUser(resource.data)
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['attendeeCount'])
+        && request.resource.data.attendeeCount == beforeCount + 1
+        && !exists(rootAttendancePath)
+        && getAfter(rootAttendancePath).data.userId == request.auth.uid
+        && getAfter(rootAttendancePath).data.eventId == resource.id
+        && getAfter(rootAttendancePath).data.checkpointId == 'event-root';
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (isOwnUser(userId) || isOrganizerLevel());
+      allow list: if isOrganizerLevel();
+      allow create: if isOwnUser(userId)
+        && hasValidDeveloperRole(request.resource.data)
+        && validOwnFreeElectiveCreate(request.resource.data);
+      // An admin may manage other accounts, but cannot remove their own admin
+      // role and accidentally leave the workspace without an administrator.
+      allow update: if hasValidDeveloperRole(request.resource.data)
+        && ((isAdmin()
+          && (userId != request.auth.uid || request.resource.data.role == resource.data.role))
+        || validOwnUserUpdate(userId)
+        || validOwnFreeElectiveMasterListSyncUpdate(userId)
+        || validDeveloperSelfActivation(userId)
+        || validApprovedAdminAccessActivation(userId)
+        || validFreeElectiveSubmissionRemoval());
+      allow delete: if isAdmin();
+
+      match /drafts/{draftId} {
+        allow read, create, update, delete: if isOwnUser(userId);
+      }
+    }
+
+    match /appSettings/{settingId} {
+      allow read: if settingId in ['passwordRequirements', 'signupPolicy']
+        || (isSignedIn() && settingId == 'freeElectiveMasterList');
+      allow list: if false;
+      allow create, update, delete: if isAdmin()
+        && settingId in ['passwordRequirements', 'signupPolicy', 'freeElectiveMasterList'];
+    }
+
+    match /creatorRequests/{requestCode} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if validCreatorRequestCreate(request.resource.data, requestCode);
+      allow update: if isAdmin() && validCreatorRequestAdminUpdate();
+      allow delete: if isAdmin();
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn() && eventReadableByCurrentUser(resource.data);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && canWriteEventCreate();
+      allow update: if isSignedIn() && (canWriteEventUpdate() || canIncrementEventAttendeeCount(eventId));
+      allow delete: if isSignedIn() && (isAdmin() || resource.data.organizerId == request.auth.uid);
+    }
+
+    match /attendance/{recordId} {
+      allow create: if isSignedIn()
+        && request.resource.data.eventId is string
+        && request.resource.data.userId is string
+        && recordId == request.resource.data.eventId + '_' + (('checkpointId' in request.resource.data) ? request.resource.data.checkpointId : 'event-root') + '_' + request.resource.data.userId
+        && (
+          request.resource.data.userId == request.auth.uid
+          || isAdmin()
+          || canFullyManageEvent(eventDoc(request.resource.data.eventId).data)
+          || (
+            currentUserHasTripGroupForEvent(request.resource.data.eventId)
+            && eventDoc(request.resource.data.eventId).data.eventType == 'fieldTrip'
+            && request.resource.data.type == 'group'
+            && request.resource.data.recordedByUid == request.auth.uid
+            && busMonitorCanRecordStudent(request.resource.data.eventId, request.resource.data.userId)
+          )
+        )
+        && !exists(/databases/$(database)/documents/attendance/$(recordId))
+        && eventVisibleToCurrentUser(eventDoc(request.resource.data.eventId).data);
+      allow read: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || isOrganizerLevel()
+          || (
+            eventExists(resource.data.eventId)
+            && currentUserHasTripGroupForEvent(resource.data.eventId)
+            && busMonitorCanRecordStudent(resource.data.eventId, resource.data.userId)
+          )
+        );
+      allow update: if isSignedIn()
+        && (
+          isAdmin()
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+          || (
+            resource.data.userId == request.auth.uid
+            && request.resource.data.userId == resource.data.userId
+            && request.resource.data.eventId == resource.data.eventId
+            && request.resource.data.checkpointId == resource.data.checkpointId
+            && recordId == resource.data.eventId + '_' + (('checkpointId' in resource.data) ? resource.data.checkpointId : 'event-root') + '_' + resource.data.userId
+            && eventVisibleToCurrentUser(eventDoc(resource.data.eventId).data)
+          )
+        );
+      allow delete: if isSignedIn()
+        && (
+          isAdmin()
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+    }
+
+    match /certificates/{certId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || isOrganizerLevel()
+          || (
+            eventExists(resource.data.eventId)
+            && currentUserHasTripGroupForEvent(resource.data.eventId)
+          )
+        );
+      allow create: if isSignedIn()
+        && (
+          isAdmin()
+          || organizerCanAccessEvent(eventDoc(request.resource.data.eventId).data)
+        );
+      allow update, delete: if isSignedIn()
+        && (
+          isAdmin()
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+    }
+
+    match /eventResponses/{responseId} {
+      allow create: if isSignedIn()
+        && request.resource.data.eventId is string
+        && request.resource.data.userId is string
+        && validEventResponsePayload(request.resource.data)
+        && responseId == request.resource.data.eventId + '_' + request.resource.data.userId
+        && request.resource.data.userId == request.auth.uid
+        && !eventCompleted(eventDoc(request.resource.data.eventId).data)
+        && eventVisibleToCurrentUser(eventDoc(request.resource.data.eventId).data);
+      allow read: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || isOrganizerLevel()
+        );
+      allow update: if isSignedIn()
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.userId == resource.data.userId
+        && validEventResponsePayload(request.resource.data)
+        && responseId == resource.data.eventId + '_' + resource.data.userId
+        && request.auth.uid == resource.data.userId
+        && !eventCompleted(eventDoc(resource.data.eventId).data)
+        && eventVisibleToCurrentUser(eventDoc(resource.data.eventId).data);
+      allow delete: if isSignedIn()
+        && (
+          isAdmin()
+          || (
+            eventExists(resource.data.eventId)
+            && canFullyManageEvent(eventDoc(resource.data.eventId).data)
+          )
+        );
+    }
+
+    match /eventEvaluations/{submissionId} {
+      allow create: if isSignedIn()
+        && validEventEvaluationPayload(request.resource.data)
+        && submissionId == request.resource.data.eventId + '_' + request.resource.data.userId + '_' + request.resource.data.targetType + '_' + request.resource.data.targetId
+        && request.resource.data.userId == request.auth.uid
+        && eventExists(request.resource.data.eventId)
+        && eventVisibleToCurrentUser(eventDoc(request.resource.data.eventId).data);
+      allow get: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || organizerCanAccessEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow list: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || organizerCanAccessEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow update: if isSignedIn()
+        && validEventEvaluationPayload(request.resource.data)
+        && submissionId == resource.data.eventId + '_' + resource.data.userId + '_' + resource.data.targetType + '_' + resource.data.targetId
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.userId == resource.data.userId
+        && request.auth.uid == resource.data.userId
+        && eventExists(resource.data.eventId)
+        && !eventCompleted(eventDoc(resource.data.eventId).data)
+        && eventVisibleToCurrentUser(eventDoc(resource.data.eventId).data);
+      allow delete: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.userId
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+    }
+
+    match /busMonitorRequests/{requestId} {
+      allow create: if isSignedIn()
+        && validBusMonitorRequestPayload(request.resource.data)
+        && requestId == request.resource.data.eventId + '_' + request.resource.data.userId
+        && request.resource.data.userId == request.auth.uid
+        && eventVisibleToCurrentUser(eventDoc(request.resource.data.eventId).data);
+      allow read: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || organizerCanAccessEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow update: if isSignedIn()
+        && validBusMonitorRequestPayload(request.resource.data)
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.userId == resource.data.userId
+        && requestId == resource.data.eventId + '_' + resource.data.userId
+        && (
+          request.auth.uid == resource.data.userId
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow delete: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.userId
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+    }
+
+    match /tripGroups/{groupId} {
+      allow create: if isSignedIn()
+        && validTripGroupPayload(request.resource.data)
+        && groupId == request.resource.data.eventId + '_' + request.resource.data.busMonitorUid
+        && canFullyManageEvent(eventDoc(request.resource.data.eventId).data);
+      allow update: if isSignedIn()
+        && validTripGroupPayload(request.resource.data)
+        && groupId == request.resource.data.eventId + '_' + request.resource.data.busMonitorUid
+        && (
+          canFullyManageEvent(eventDoc(request.resource.data.eventId).data)
+          || validBusMonitorTripGroupSelfUpdate()
+          || validAttendeeBusJoinUpdate()
+        );
+      allow read: if isSignedIn()
+        && (
+          organizerCanAccessEvent(eventDoc(resource.data.eventId).data)
+          || resource.data.busMonitorUid == request.auth.uid
+        );
+      allow delete: if isSignedIn()
+        && canFullyManageEvent(eventDoc(resource.data.eventId).data);
+    }
+
+    match /missingNotices/{noticeId} {
+      allow create: if isSignedIn()
+        && validMissingNoticePayload(request.resource.data)
+        && noticeId == request.resource.data.eventId + '_' + request.resource.data.userId
+        && request.resource.data.userId == request.auth.uid
+        && eventExists(request.resource.data.eventId)
+        && eventDoc(request.resource.data.eventId).data.eventType == 'fieldTrip'
+        && !eventCompleted(eventDoc(request.resource.data.eventId).data)
+        && eventVisibleToCurrentUser(eventDoc(request.resource.data.eventId).data);
+      allow read: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || organizerCanAccessEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow update: if isSignedIn()
+        && validMissingNoticePayload(request.resource.data)
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.userId == resource.data.userId
+        && noticeId == resource.data.eventId + '_' + resource.data.userId
+        && (
+          request.auth.uid == resource.data.userId
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+      allow delete: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.userId
+          || canFullyManageEvent(eventDoc(resource.data.eventId).data)
+        );
+    }
+
+    match /supportMessages/{messageId} {
+      allow create: if isSignedIn()
+        && validSupportMessageCreate(request.resource.data)
+        && request.resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || isAdmin()
+        );
+      allow list: if isSignedIn()
+        && (
+          isAdmin()
+          || resource.data.userId == request.auth.uid
+        );
+      allow update: if validSupportMessageAdminUpdate();
+      allow delete: if isAdmin() && resource.data.status == 'resolved';
+    }
+  }
+}

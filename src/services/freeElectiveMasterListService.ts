@@ -415,6 +415,7 @@ export const saveFreeElectiveMasterList = async ({
 
   await setDoc(FREE_ELECTIVE_MASTER_LIST_DOC, {
     entries: normalized.entries,
+    approvedEmails: normalized.entries.map((entry) => normalizeEmail(entry.email)).filter(Boolean),
     sections: normalized.sections,
     years: normalized.years,
     fileName: normalized.fileName ?? 'free-elective-master-list.csv',
