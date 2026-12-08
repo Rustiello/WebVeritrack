@@ -28,7 +28,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, functions } from '../config/firebase';
 import { AccountMode, DEVELOPER_EMAIL, isAdminRole, VeriTrackUser, UserRole } from '../models/types';
-import { getSignupPolicy, isEmailAllowedBySignupPolicy, normalizeAllowedEmailDomain } from './signupPolicyService';
+import { DEFAULT_SIGNUP_POLICY, getSignupPolicy, isEmailAllowedBySignupPolicy, normalizeAllowedEmailDomain } from './signupPolicyService';
 import { assertClientRateLimit } from './clientRateLimitService';
 import { sanitizeEmailAddress, sanitizePlainText, sanitizeSectionCode } from '../utils/inputSecurity';
 import { getOrCreateSessionDeviceId, getSessionDeviceLabel } from './deviceSessionService';
@@ -175,12 +175,12 @@ export const finalizeSignedInUserSession = async (user: User): Promise<VeriTrack
     }, { merge: true });
   }
 
-  await syncUserVerificationStatus(user.uid, user.emailVerified);
+  await syncUserVerificationStatus(user.uid, user.emailVerified || !signupPolicy.requireEmailVerification);
 
   let effectiveRole: UserRole | null = user.email?.trim().toLowerCase() === DEVELOPER_EMAIL
     ? 'dev'
     : existingProfile.role;
-  if (user.emailVerified && !effectiveRole) {
+  if ((user.emailVerified || !signupPolicy.requireEmailVerification) && !effectiveRole) {
     await activateVerifiedAttendee(user.uid);
     effectiveRole = 'attendee';
   }
@@ -244,10 +244,13 @@ export const signUp = async (
   const sanitizedCourse = sanitizePlainText(course, { fieldName: 'Program / role', minLength: 1, maxLength: 120 });
   const userCredential = await createUserWithEmailAndPassword(auth, sanitizedEmail, password);
   const user = userCredential.user;
-  const masterListMatch =
+  const [signupPolicy, masterListMatch] = await Promise.all([
+    getSignupPolicy().catch(() => DEFAULT_SIGNUP_POLICY),
     (options.accountMode ?? 'attendee') === 'attendee'
-      ? await findFreeElectiveMasterListMatchForEmail(sanitizedEmail).catch(() => null)
-      : null;
+      ? findFreeElectiveMasterListMatchForEmail(sanitizedEmail).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const bypassEmailVerification = !signupPolicy.requireEmailVerification;
 
   // Keep registration successful even if profile/firestore setup has a transient issue.
   try {
@@ -280,7 +283,7 @@ export const signUp = async (
           freeElectiveMasterListMatchedAt: new Date(),
         }
       : {}),
-    emailVerified: user.emailVerified,
+    emailVerified: user.emailVerified || bypassEmailVerification,
     createdAt: new Date(),
   };
 
@@ -308,7 +311,7 @@ export const signUp = async (
     }
   }
 
-  if (options.sendVerificationEmail !== false) {
+  if (options.sendVerificationEmail !== false && signupPolicy.requireEmailVerification) {
     try {
       await sendEmailVerification(user, authActionSettings);
     } catch (error) {

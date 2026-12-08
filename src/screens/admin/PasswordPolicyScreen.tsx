@@ -643,6 +643,7 @@ const PasswordPolicyScreen: React.FC = () => {
                   organizationName: signupPolicy.organizationName,
                   emailRestrictionMode: signupPolicy.emailRestrictionMode,
                   allowedEmailDomain: signupPolicy.allowedEmailDomain,
+                  requireEmailVerification: signupPolicy.requireEmailVerification,
                 },
                 'Organization settings have been updated.'
               )}
@@ -708,6 +709,26 @@ const PasswordPolicyScreen: React.FC = () => {
             ) : (
               <Text style={styles.helperText}>Open email mode is active. Any valid email address can be used to sign up.</Text>
             )}
+          </View>
+
+          <View style={styles.settingBlock}>
+            <View style={styles.switchRow}>
+              <View style={styles.switchCopyWrap}>
+                <Text style={styles.switchTitle}>Require email verification on signup</Text>
+                <Text style={styles.switchCopy}>
+                  Turn this on to send a verification link and hold new accounts until verified. Turn this off to bypass email verification completely after signup.
+                </Text>
+              </View>
+              <Switch
+                value={signupPolicy.requireEmailVerification}
+                onValueChange={(value) => updateField('requireEmailVerification', value)}
+                trackColor={{ false: colors.border, true: colors.primary }}
+                thumbColor="#fff"
+              />
+            </View>
+            {!signupPolicy.requireEmailVerification ? (
+              <Text style={styles.helperText}>Email verification is bypassed. Newly created accounts enter the app immediately.</Text>
+            ) : null}
           </View>
         </Card>
 
@@ -1131,6 +1152,15 @@ const PasswordPolicyScreen: React.FC = () => {
                 passwordRequirements.requireSpecialCharacter ? 'special character' : null,
                 passwordRequirements.requireMinimumLength ? `min ${passwordRequirements.minimumLength} chars` : null,
               ].filter(Boolean).join(', ') || 'No password restrictions'}
+            </Text>
+          </View>
+
+          <View style={styles.previewRow}>
+            <Text style={styles.previewLabel}>Email verification</Text>
+            <Text style={styles.previewValue}>
+              {signupPolicy.requireEmailVerification
+                ? 'Required before workspace access'
+                : 'Bypassed (users enter immediately after signup)'}
             </Text>
           </View>
 

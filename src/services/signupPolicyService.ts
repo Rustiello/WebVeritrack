@@ -16,6 +16,7 @@ export interface SignupPolicyConfig {
   organizationName: string;
   emailRestrictionMode: EmailRestrictionMode;
   allowedEmailDomain: string;
+  requireEmailVerification: boolean;
   attendeeDeviceLockEnabled: boolean;
   attendeeDeviceLockHours: number;
   departmentLabel: string;
@@ -67,6 +68,7 @@ export const SCHOOL_SIGNUP_POLICY_PRESET: SignupPolicyConfig = {
   organizationName: 'New Era University',
   emailRestrictionMode: 'domain',
   allowedEmailDomain: '@neu.edu.ph',
+  requireEmailVerification: true,
   attendeeDeviceLockEnabled: true,
   attendeeDeviceLockHours: 24,
   departmentLabel: 'Department',
@@ -88,6 +90,7 @@ export const COMPANY_SIGNUP_POLICY_PRESET: SignupPolicyConfig = {
   organizationName: 'Your Company',
   emailRestrictionMode: 'open',
   allowedEmailDomain: '',
+  requireEmailVerification: true,
   attendeeDeviceLockEnabled: true,
   attendeeDeviceLockHours: 24,
   departmentLabel: 'Department',
@@ -237,6 +240,7 @@ export const normalizeSignupPolicy = (value: Partial<SignupPolicyConfig> | undef
       emailRestrictionMode === 'open'
         ? normalizeOptionalText(value?.allowedEmailDomain)
         : normalizeAllowedEmailDomain(normalizeText(value?.allowedEmailDomain, preset.allowedEmailDomain)),
+    requireEmailVerification: value?.requireEmailVerification ?? preset.requireEmailVerification,
     attendeeDeviceLockEnabled: value?.attendeeDeviceLockEnabled ?? preset.attendeeDeviceLockEnabled,
     attendeeDeviceLockHours: normalizePositiveHours(value?.attendeeDeviceLockHours, preset.attendeeDeviceLockHours),
     departmentLabel: normalizeText(value?.departmentLabel, preset.departmentLabel),

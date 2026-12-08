@@ -19,6 +19,7 @@ import AdminNavigator from './AdminNavigator';
 import OrganizerNavigator from './OrganizerNavigator';
 import { useAppTheme } from '../context/ThemeContext';
 import { getStoredAccountMode, getStoredCreatorRequestCode } from '../services/preAuthOnboardingService';
+import { DEFAULT_SIGNUP_POLICY, getSignupPolicy, subscribeToSignupPolicy } from '../services/signupPolicyService';
 import { runSafely, showGenericErrorAlert } from '../utils/errorHandling';
 import { useResponsiveLayout, WEB_CONTENT_MAX_WIDTH } from '../utils/responsive';
 
@@ -83,6 +84,9 @@ const AppNavigator: React.FC = () => {
   const [onboardingReady, setOnboardingReady] = useState(false);
   const [storedAccountMode, setStoredAccountMode] = useState<AccountMode | null>(null);
   const [storedCreatorRequestCode, setStoredCreatorRequestCode] = useState<string | null>(null);
+  const [requireEmailVerification, setRequireEmailVerification] = useState(
+    DEFAULT_SIGNUP_POLICY.requireEmailVerification
+  );
   const [emailActionOobCode, setEmailActionOobCode] = useState<string | null>(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.location?.search) {
       return null;
@@ -108,6 +112,7 @@ const AppNavigator: React.FC = () => {
         () => Promise.all([
           getStoredAccountMode(),
           getStoredCreatorRequestCode(),
+          getSignupPolicy().catch(() => DEFAULT_SIGNUP_POLICY),
         ]),
         'pre-auth-onboarding-load',
         () => showGenericErrorAlert()
@@ -120,11 +125,25 @@ const AppNavigator: React.FC = () => {
         return;
       }
 
-      const [accountMode, creatorRequestCode] = result;
+      const [accountMode, creatorRequestCode, policy] = result;
       setStoredAccountMode(accountMode);
       setStoredCreatorRequestCode(creatorRequestCode);
+      setRequireEmailVerification(policy.requireEmailVerification);
       setOnboardingReady(true);
     })();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToSignupPolicy(
+      (policy) => {
+        setRequireEmailVerification(policy.requireEmailVerification);
+      },
+      () => {
+        setRequireEmailVerification(DEFAULT_SIGNUP_POLICY.requireEmailVerification);
+      }
+    );
+
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -173,14 +192,18 @@ const AppNavigator: React.FC = () => {
     || (storedAccountMode === 'creator' && Boolean(storedCreatorRequestCode))
   );
   const hasAdminAccessRequestToResolve = !isAdmin && hasAdminAccessRequest;
-  const isSignedInWorkspace = Boolean(user && !hasAdminAccessRequestToResolve && (isEmailVerified || hasAdminAccessRequest));
+  const effectiveEmailVerified =
+    isEmailVerified || !requireEmailVerification || userProfile?.emailVerified === true;
+  const isSignedInWorkspace = Boolean(
+    user && !hasAdminAccessRequestToResolve && (effectiveEmailVerified || hasAdminAccessRequest)
+  );
   const useConstrainedWebShell = isWeb && isSignedInWorkspace && width > WEB_CONTENT_MAX_WIDTH;
   const signedInNavigatorKey = isAttendee ? 'attendee' : isAdmin ? 'admin' : 'organizer';
   const activeNavGroup = !user
     ? 'auth'
     : hasAdminAccessRequestToResolve
       ? 'creator-pending'
-      : !isEmailVerified && !hasAdminAccessRequest
+      : !effectiveEmailVerified && !hasAdminAccessRequest
         ? 'verify-email'
         : isAttendee
           ? 'attendee'
@@ -381,7 +404,7 @@ const AppNavigator: React.FC = () => {
             <AuthStack.Screen name="CreatorRequestStatus" component={CreatorRequestStatusScreen} />
             <AuthStack.Screen name="CreatorRequest" component={CreatorRequestScreen} />
           </AuthStack.Navigator>
-        ) : !isEmailVerified && !hasAdminAccessRequest ? (
+        ) : !effectiveEmailVerified && !hasAdminAccessRequest ? (
           <AuthStack.Navigator screenOptions={{ headerShown: false, freezeOnBlur: true }}>
             <AuthStack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
           </AuthStack.Navigator>

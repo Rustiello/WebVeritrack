@@ -176,8 +176,8 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
     section: { gap: spacing.md },
     evaluationSummaryCard: { gap: spacing.sm },
     evaluationSubmissionCard: { gap: spacing.md },
-    evaluationSubmissionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.md },
-    evaluationSubmissionMetaWrap: { flex: 1, gap: spacing.xs },
+    evaluationSubmissionHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.md },
+    evaluationSubmissionMetaWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
     evaluationQuestionList: { gap: spacing.sm },
     evaluationAnswerCard: {
       borderRadius: radius.md,
@@ -222,7 +222,27 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
       gap: spacing.xs,
     },
     personCard: { gap: spacing.sm },
-    personHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md },
+    personHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    personInfo: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 190,
+      minWidth: 0,
+      gap: 2,
+    },
+    personActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: spacing.xs,
+      flexShrink: 0,
+    },
     personName: { ...typography.bodyStrong },
     personMeta: { ...typography.caption },
     reviewCard: {
@@ -259,7 +279,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
     swipeActionText: { ...typography.label, color: '#fff' },
     typeChip: {
       alignSelf: 'flex-start',
-      maxWidth: '48%',
+      flexShrink: 0,
       backgroundColor: mode === 'dark' ? 'rgba(16,185,129,0.18)' : '#DCFCE7',
       borderRadius: radius.pill,
       paddingHorizontal: spacing.md,
@@ -369,10 +389,11 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
     },
     deleteLinkChipText: { ...typography.label, color: colors.error },
     excuseCard: { gap: spacing.sm },
-    excuseHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.md },
-    excuseMetaWrap: { flex: 1, gap: spacing.xs },
+    excuseHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.md },
+    excuseMetaWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
     excuseBadge: {
       alignSelf: 'flex-start',
+      flexShrink: 0,
       backgroundColor: mode === 'dark' ? 'rgba(245,158,11,0.18)' : '#FEF3C7',
       borderRadius: radius.pill,
       paddingHorizontal: spacing.md,
@@ -1369,12 +1390,12 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                   {pendingRemoteAttendance.map((item) => (
                       <Card key={item.id} style={styles.personCard}>
                         <View style={styles.personHeader}>
-                          <View>
+                          <View style={styles.personInfo}>
                             <Text style={styles.personName}>{item.userName}</Text>
                             <Text style={styles.personMeta}>{item.userEmail}</Text>
                           </View>
                           <View style={styles.typeChip}>
-                            <Text style={styles.typeChipText}>REMOTE</Text>
+                            <Text style={styles.typeChipText} numberOfLines={1}>REMOTE</Text>
                           </View>
                         </View>
                         <Text style={styles.personMeta}>
@@ -1453,6 +1474,7 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
                 );
               })
             )}
+            <SectionHeader title="Attendance Records" />
             {recentCountedAttendance.length === 0 ? (
               <Card>
                 <Text style={styles.emptyTitle}>No attendance records yet</Text>
@@ -1466,23 +1488,23 @@ const OrganizerEventDetailsScreen: React.FC<Props> = ({ route, navigation }) => 
               recentCountedAttendance.map((item) => (
                   <Card key={item.id} style={styles.personCard}>
                     <View style={styles.personHeader}>
-                      <View>
+                      <View style={styles.personInfo}>
                         <Text style={styles.personName}>{item.userName}</Text>
                         <Text style={styles.personMeta}>{item.userEmail}</Text>
                       </View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                      <View style={styles.personActions}>
                         <View style={styles.typeChip}>
-                          <Text style={styles.typeChipText}>
+                          <Text style={styles.typeChipText} numberOfLines={1}>
                             {item.type === 'remote' ? 'APPROVED' : 'ON-SITE'}
                           </Text>
                         </View>
                         {isAdminUser ? (
                           <TouchableOpacity
-                            style={[styles.linkChip, { backgroundColor: '#FEE2E2' }]}
+                            style={styles.deleteLinkChip}
                             disabled={deletingAttendanceId === item.id}
                             onPress={() => handleDeleteAttendance(item)}
                           >
-                            <Text style={[styles.linkChipText, { color: '#991B1B' }]}>
+                            <Text style={styles.deleteLinkChipText}>
                               {deletingAttendanceId === item.id ? 'Deleting...' : 'Delete'}
                             </Text>
                           </TouchableOpacity>

@@ -531,12 +531,21 @@ const SignUpScreen: React.FC<Props> = ({ navigation }) => {
         course.trim()
       );
       const matchedEntry = await findFreeElectiveMasterListMatchForEmail(normalizedEmail).catch(() => null);
-      Alert.alert(
-        'Verify your email',
-        matchedEntry
-          ? `We sent a verification link to ${normalizedEmail}. Your email matched the Admin Free Elective master list (${[matchedEntry.year, matchedEntry.section].filter(Boolean).join(' · ') || 'Verified'}), so Free Elective seminars for your year and section will appear automatically once verified.`
-          : `We sent a verification link to ${normalizedEmail}. After verifying your email, you will see general and department seminars. Free Elective-only seminars appear automatically if your email is included in the Admin Free Elective CSV master list.`
-      );
+      if (!signupPolicy.requireEmailVerification) {
+        Alert.alert(
+          'Account created',
+          matchedEntry
+            ? `Your account is ready and matched the Admin Free Elective master list (${[matchedEntry.year, matchedEntry.section].filter(Boolean).join(' · ') || 'Verified'}). You can now view seminars right away.`
+            : 'Your account has been created and is ready to use.'
+        );
+      } else {
+        Alert.alert(
+          'Verify your email',
+          matchedEntry
+            ? `We sent a verification link to ${normalizedEmail}. Your email matched the Admin Free Elective master list (${[matchedEntry.year, matchedEntry.section].filter(Boolean).join(' · ') || 'Verified'}), so Free Elective seminars for your year and section will appear automatically once verified.`
+            : `We sent a verification link to ${normalizedEmail}. After verifying your email, you will see general and department seminars. Free Elective-only seminars appear automatically if your email is included in the Admin Free Elective CSV master list.`
+        );
+      }
     } catch (error: any) {
       let message = 'Registration failed. Please try again.';
       if (error instanceof Error && error.message) message = error.message;

@@ -15,6 +15,7 @@ import {
   setUserRole,
 } from '../../services/authService';
 import { checkDailyLimit } from '../../services/firebaseQuotaService';
+import { removeAttendeeFromFreeElective } from '../../services/freeElectiveMasterListService';
 
 const AdminScreen: React.FC = () => {
   const { colors, radius, spacing, typography } = useAppTheme();
@@ -31,7 +32,7 @@ const AdminScreen: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [requestFilter, setRequestFilter] = useState<'all' | 'organizerRequests'>('all');
+  const [requestFilter, setRequestFilter] = useState<'all' | 'organizerRequests' | 'freeElective'>('all');
   const isExpectedAccessChangeError = (error: unknown) =>
     error instanceof Error && error.message === 'Your admin access changed, so the user list was closed.';
 
@@ -341,6 +342,58 @@ const AdminScreen: React.FC = () => {
     }
   };
 
+  const handleRemoveFreeElectiveStudent = (targetUser: VeriTrackUser) => {
+    const executeRemoval = async () => {
+      if (!userProfile?.uid) {
+        return;
+      }
+
+      try {
+        setUpdatingUid(targetUser.uid);
+        await removeAttendeeFromFreeElective({
+          uid: targetUser.uid,
+          email: targetUser.email,
+          updatedBy: userProfile.uid,
+          updatedByName: userProfile.displayName || userProfile.email || 'Admin',
+        });
+        await loadUsers();
+        Alert.alert(
+          'Removed from Free Elective',
+          `${targetUser.displayName || targetUser.email} is no longer marked as a Free Elective student.`
+        );
+      } catch (error) {
+        console.error(error);
+        Alert.alert(
+          'Update failed',
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : 'We could not remove this student from Free Elective right now.'
+        );
+      } finally {
+        setUpdatingUid(null);
+      }
+    };
+
+    const label = targetUser.displayName || targetUser.email || 'this student';
+    const message = `Remove ${label} as a Free Elective student? This clears their Free Elective section and removes their email from the CSV master list.`;
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Remove Free Elective status\n\n${message}`)) {
+        void executeRemoval();
+      }
+      return;
+    }
+
+    Alert.alert('Remove Free Elective status', message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => void executeRemoval(),
+      },
+    ]);
+  };
+
   const handleToggleExpandedUser = (userId: string) => {
     setExpandedUserId((current) => {
       const nextExpandedUserId = current === userId ? null : userId;
@@ -358,6 +411,10 @@ const AdminScreen: React.FC = () => {
     });
   };
 
+  const isFreeElectiveStudent = (user: VeriTrackUser) =>
+    (user.role === 'attendee' || !user.role)
+    && user.freeElectiveVerificationStatus === 'approved';
+
   const filteredUsers = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
     return users.filter((user) => {
@@ -366,13 +423,17 @@ const AdminScreen: React.FC = () => {
         user.email,
         user.course,
         user.department,
+        user.freeElectiveSection,
+        user.freeElectiveYear,
+        user.section,
       ].some((value) => value?.toLowerCase().includes(normalizedQuery));
 
       const matchesRequestFilter = requestFilter === 'all'
         || (requestFilter === 'organizerRequests'
           && user.role === 'attendee'
           && user.requestedOrganizerAccess
-          && user.organizerRequestStatus === 'pending');
+          && user.organizerRequestStatus === 'pending')
+        || (requestFilter === 'freeElective' && isFreeElectiveStudent(user));
 
       return matchesQuery && matchesRequestFilter;
     });
@@ -380,6 +441,11 @@ const AdminScreen: React.FC = () => {
 
   const pendingOrganizerRequestCount = useMemo(
     () => users.filter((user) => user.role === 'attendee' && user.requestedOrganizerAccess && user.organizerRequestStatus === 'pending').length,
+    [users]
+  );
+
+  const freeElectiveStudentCount = useMemo(
+    () => users.filter(isFreeElectiveStudent).length,
     [users]
   );
 
@@ -426,7 +492,7 @@ const AdminScreen: React.FC = () => {
               <MaterialCommunityIcons name="magnify" size={18} color={colors.textMuted} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search by name, email, course, or department"
+                placeholder="Search by name, email, course, department, or section"
                 placeholderTextColor={colors.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -466,6 +532,19 @@ const AdminScreen: React.FC = () => {
                   Organizer requests ({pendingOrganizerRequestCount})
                 </Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.filterChip, requestFilter === 'freeElective' && styles.filterChipActive]}
+                onPress={() => setRequestFilter('freeElective')}
+              >
+                <MaterialCommunityIcons
+                  name="school-outline"
+                  size={16}
+                  color={requestFilter === 'freeElective' ? colors.primary : colors.textMuted}
+                />
+                <Text style={[styles.filterChipText, requestFilter === 'freeElective' && styles.filterChipTextActive]}>
+                  Free Elective students ({freeElectiveStudentCount})
+                </Text>
+              </TouchableOpacity>
             </View>
             <Text style={styles.searchHint}>Use search to quickly find the account you want to promote or manage.</Text>
           </Card>
@@ -485,12 +564,18 @@ const AdminScreen: React.FC = () => {
           ) : filteredUsers.length === 0 ? (
             <Card style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>
-                {requestFilter === 'organizerRequests' ? 'No organizer requests found' : 'No matching users'}
+                {requestFilter === 'organizerRequests'
+                  ? 'No organizer requests found'
+                  : requestFilter === 'freeElective'
+                    ? 'No Free Elective students found'
+                    : 'No matching users'}
               </Text>
               <Text style={styles.emptyCopy}>
                 {requestFilter === 'organizerRequests'
                   ? 'No attendee accounts currently have a pending organizer access request.'
-                  : 'Try a different name, email, course, or department.'}
+                  : requestFilter === 'freeElective'
+                    ? 'No student accounts currently match the uploaded Free Elective CSV master list.'
+                    : 'Try a different name, email, course, department, or section.'}
               </Text>
             </Card>
           ) : (
@@ -498,7 +583,9 @@ const AdminScreen: React.FC = () => {
               ['Admins', groupedUsers.admins],
               ['Organizers', groupedUsers.organizers],
               ['Attendees', groupedUsers.attendees],
-            ] as const).map(([title, items]) => (
+            ] as const)
+              .filter(([, items]) => requestFilter === 'all' || items.length > 0)
+              .map(([title, items]) => (
               <View key={title} style={styles.sectionBlock}>
                 <Text style={styles.sectionTitle}>{title}</Text>
                 {items.length === 0 ? (
@@ -544,6 +631,11 @@ const AdminScreen: React.FC = () => {
                               <Text style={styles.expandedMeta}>Email: {user.email || 'Not set'}</Text>
                               <Text style={styles.expandedMeta}>Department: {user.department?.trim() || 'Not set'}</Text>
                               <Text style={styles.expandedMeta}>Course: {user.course?.trim() || 'Not set'}</Text>
+                              {user.freeElectiveVerificationStatus === 'approved' ? (
+                                <Text style={styles.expandedMeta}>
+                                  Free Elective: {[user.freeElectiveYear || user.year, user.freeElectiveSection].filter(Boolean).join(' • ') || 'Verified'}
+                                </Text>
+                              ) : null}
                               {user.organizerRequestStatus && user.organizerRequestStatus !== 'none' ? (
                                 <Text style={styles.requestMeta}>
                                   Organizer request: {user.organizerRequestStatus}
@@ -572,6 +664,19 @@ const AdminScreen: React.FC = () => {
                                     <Text style={styles.actionButtonText}>Reject Request</Text>
                                   </TouchableOpacity>
                                 </>
+                              ) : null}
+
+                              {isFreeElectiveStudent(user) ? (
+                                <TouchableOpacity
+                                  style={[styles.actionButton, isUpdating && styles.actionButtonDisabled]}
+                                  onPress={() => handleRemoveFreeElectiveStudent(user)}
+                                  disabled={isUpdating}
+                                >
+                                  <MaterialCommunityIcons name="account-minus-outline" size={18} color={colors.warning} />
+                                  <Text style={styles.actionButtonText}>
+                                    {isUpdating ? 'Updating...' : 'Remove Free Elective'}
+                                  </Text>
+                                </TouchableOpacity>
                               ) : null}
 
                               <TouchableOpacity

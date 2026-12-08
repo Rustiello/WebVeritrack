@@ -7,6 +7,7 @@ import {
   onSnapshot,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -432,4 +433,63 @@ export const saveFreeElectiveMasterList = async ({
     },
     syncSummary,
   };
+};
+
+/**
+ * Removes an attendee's Free Elective status and deletes their entry from the
+ * uploaded CSV master list so they are not re-approved on next sign-in/sync.
+ */
+export const removeAttendeeFromFreeElective = async ({
+  uid,
+  email,
+  updatedBy,
+  updatedByName,
+}: {
+  uid: string;
+  email?: string | null;
+  updatedBy: string;
+  updatedByName: string;
+}): Promise<void> => {
+  await updateDoc(doc(db, 'users', uid), {
+    freeElectiveVerificationStatus: 'not_submitted',
+    freeElectiveSection: deleteField(),
+    freeElectiveYear: deleteField(),
+    freeElectiveMasterListMatchedAt: deleteField(),
+    comPdfUrl: deleteField(),
+    comPdfFileName: deleteField(),
+    comSubmittedAt: deleteField(),
+    comReviewedAt: deleteField(),
+    comReviewedBy: deleteField(),
+    comReviewedByName: deleteField(),
+  });
+
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
+    return;
+  }
+
+  const masterList = await getFreeElectiveMasterList();
+  const remainingEntries = masterList.entries.filter(
+    (entry) => normalizeEmail(entry.email) !== normalizedEmail
+  );
+
+  if (remainingEntries.length !== masterList.entries.length) {
+    const normalized = normalizeFreeElectiveMasterList({
+      entries: remainingEntries,
+      fileName: masterList.fileName,
+      uploadedBy: updatedBy,
+      uploadedByName: updatedByName,
+    });
+
+    await setDoc(FREE_ELECTIVE_MASTER_LIST_DOC, {
+      entries: normalized.entries,
+      approvedEmails: normalized.entries.map((entry) => normalizeEmail(entry.email)).filter(Boolean),
+      sections: normalized.sections,
+      years: normalized.years,
+      fileName: normalized.fileName ?? 'free-elective-master-list.csv',
+      uploadedAt: serverTimestamp(),
+      uploadedBy: updatedBy,
+      uploadedByName: updatedByName,
+    });
+  }
 };
